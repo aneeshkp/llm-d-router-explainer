@@ -174,3 +174,4 @@ nav .wrap>*{flex:0 0 auto}
 #pdsvg .ln.hot{stroke:var(--pink);stroke-dasharray:none;stroke-width:2.5;opacity:1}
 #pdthr .note{display:block;margin-top:4px;font-size:13px}
 @media(max-width:760px){#pdmode,#rkmode{flex-wrap:wrap}}
+#pdsvg path+text.lb,#pdsvg text.lb{fill:var(--ink)}

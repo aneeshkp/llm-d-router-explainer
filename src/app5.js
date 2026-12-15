@@ -25,8 +25,8 @@
   ln('M140 108 V140',1);ln('M140 196 V228',split);ln('M240 168 H270',1);ln('M430 168 H470',1);
   ln('M570 168 H590 V84 H616',1);ln('M776 84 H800',1);
   ln('M696 112 V264 H800',split);ln('M880 236 V112',split);
-  h+='<text class="ts" x="600" y="186">'+(split?'1. prompt, max_tokens=1':'')+'</text>';
-  h+='<text class="ts" x="890" y="176">'+(split?'2. KV cache':'')+'</text><text class="ts" x="890" y="192">'+(split?'over NIXL':'')+'</text>';
+  h+='<text class="ts lb" x="600" y="186">'+(split?'1. prompt, max_tokens=1':'')+'</text>';
+  h+='<text class="ts lb" x="890" y="176">'+(split?'2. KV cache':'')+'</text><text class="ts lb" x="890" y="192">'+(split?'over NIXL':'')+'</text>';
   $('pdsvg').innerHTML=h;}
  function run(){const len=+L.value,hit=+H.value;
   $('pdleno').textContent=fmt(len)+' tokens';$('pdhito').textContent=hit+'%';$('pdnco').textContent=fmt(+N.value);
