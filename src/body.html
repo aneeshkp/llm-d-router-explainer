@@ -134,6 +134,7 @@
 <p>Plugins are the building blocks inside the EPP. They come in a fixed order: <b>producers</b> gather data, <b>filters</b> remove pods, <b>scorers</b> rate the rest from 0 to 1, and a <b>picker</b> chooses. Pick a workload to see the set llm-d ships for it. Every set below is copied from a real guide or preset.</p>
 <div class="wl" id="wl" role="radiogroup" aria-label="Workload"></div>
 <div class="panel" style="margin-top:16px" id="wld" aria-live="polite"></div>
+<p class="note" style="margin-top:12px">To mix these with flow control, prefill/decode and latency targets for your own workload, try the <a href="https://aneeshkp.github.io/llm-d-scheduling-explainer/#picker">combination picker on the Router setup page</a>.</p>
 </div></section>
 
 <section class="band" id="ranker"><div class="wrap">
@@ -297,6 +298,7 @@
 <li><a href="https://aneeshkp.github.io/llm-d-router-explainer/" aria-current="page"><span class="sn">1</span><span class="st2"><b>llm-d Router</b><small>How each request gets sent to the right model server</small><span class="here">You are here</span></span></a></li>
 <li><a href="https://aneeshkp.github.io/kv-caching-offloading-explainer/"><span class="sn">2</span><span class="st2"><b>KV cache offloading</b><small>How KV cache lives beyond GPU memory, and how the router finds it</small></span></a></li>
 <li><a href="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/"><span class="sn">3</span><span class="st2"><b>Batch Gateway</b><small>How huge batch jobs share GPUs with chat traffic</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/llm-d-scheduling-explainer/"><span class="sn">4</span><span class="st2"><b>Router setup</b><small>Pick the scheduling, profile and flow control combination for your workload</small></span></a></li>
 </ol>
 </div>
 <div><b>llm-d Router, explained</b><br><span style="color:#9fc3d0">Researched against llm-d/llm-d-router v1.1.0, llm-d/llm-d guides and opendatahub-io/kserve, December 2026. Animations are illustrations; numbers in YAML are from the projects.</span></div>
