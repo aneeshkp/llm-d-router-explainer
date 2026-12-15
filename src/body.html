@@ -8,6 +8,7 @@
 <a href="#config">Routing config</a>
 <a href="#workloads">Plugins by workload</a>
 <a href="#ranker">Plugin ranker</a>
+<a href="#pd">Prefill/decode</a>
 <a href="#flow">Flow control</a>
 <a href="#updown">Upstream and downstream</a>
 <button class="copy" id="theme" type="button" aria-label="Switch between dark and light">Light</button>
@@ -143,6 +144,7 @@
 <button type="button" role="radio" aria-checked="true" data-m="def">Default chart profile</button>
 <button type="button" role="radio" aria-checked="false" data-m="aff">Optimized baseline</button>
 <button type="button" role="radio" aria-checked="false" data-m="dec">P/D decode profile</button>
+<button type="button" role="radio" aria-checked="false" data-m="pre">P/D prefill profile</button>
 </div>
 </div>
 <div class="presets" id="rkpre" role="radiogroup" aria-label="Scenario"></div>
@@ -160,7 +162,54 @@
 <p class="note" style="margin-top:14px">Formulas from the plugin READMEs in llm-d/llm-d-router v1.1.0. Queue: (max queue minus this pod's queue) divided by (max minus min) across pods, 1.0 if all equal. KV cache: 1 minus usage. Prefix cache: share of the prompt already cached on that pod. Token load: 1 minus in-flight tokens over 4,194,304. Active requests: 1.0 when idle, else (max minus this pod's count) over max. Real prefix matching is done in 64 token blocks; here you set the share directly.</p>
 </div></section>
 
-<section class="band" id="flow" style="background:var(--card)"><div class="wrap">
+<section class="band" id="pd" style="background:var(--card)"><div class="wrap">
+<h2>Prefill/decode split</h2>
+<p>An LLM request has two phases. <b>Prefill</b> reads the whole prompt at once and builds its KV cache, which is heavy on compute. <b>Decode</b> writes the answer one token at a time, which is limited by GPU memory bandwidth and by how many requests share the GPU. On one pod, a big prefill pauses every decode running next to it, so answers stutter. P/D puts the two phases on different pods in the same InferencePool, and the router picks a pair for each request.</p>
+
+<h3 style="margin-top:28px">How the router decides, one request at a time</h3>
+<p>The <code>disagg-profile-handler</code> replaces the usual single profile. It always runs the <code>decode</code> profile first, then asks a <b>decider</b> whether this request also needs a separate prefill pod. Pick a decider and move the sliders.</p>
+<div class="mode"><div class="seg" role="radiogroup" aria-label="Prefill decider" id="pdmode">
+<button type="button" role="radio" aria-checked="true" data-m="always">always-disagg-pd-decider</button>
+<button type="button" role="radio" aria-checked="false" data-m="prefix">prefix-based-pd-decider</button>
+<button type="button" role="radio" aria-checked="false" data-m="none">No decider</button>
+</div></div>
+<div class="ctl2">
+<div><label for="pdlen">Prompt length <output id="pdleno">8,000 tokens</output></label><input type="range" id="pdlen" min="100" max="20000" step="100" value="8000"></div>
+<div><label for="pdhit">Already cached on the decode pod <output id="pdhito">20%</output></label><input type="range" id="pdhit" min="0" max="100" step="5" value="20"></div>
+<div id="pdthr"><label for="pdnc">nonCachedTokens <output id="pdnco">512</output></label><input type="range" id="pdnc" min="0" max="4000" step="64" value="512"><span class="note">promptTokens is 1,024 here, as in the plugin README.</span></div>
+</div>
+<div class="stage"><div class="scroll"><svg id="pdsvg" viewBox="0 0 1000 330" role="img" aria-label="The EPP picks a decode pod, asks the decider, and may pick a prefill pod; the decode pod's sidecar then fetches the prefill and vLLM pulls the KV cache"></svg></div></div>
+<div class="verdict" id="pdverd" aria-live="polite" style="margin-top:12px"></div>
+<ol class="tl" id="pdtl"></ol>
+
+<h3 style="margin-top:28px">The two profiles</h3>
+<table class="diff stack mini"><thead><tr><th>Profile</th><th>Filters</th><th>Scorer and why</th></tr></thead><tbody>
+<tr><td data-l="Profile"><code>decode</code>, always runs</td><td data-l="Filters"><code>decode-filter</code> keeps pods whose <code>llm-d.ai/role</code> is <code>decode</code>, <code>prefill-decode</code>, <code>both</code> or <code>encode-prefill-decode</code>, and pods with no role label</td><td data-l="Scorer"><code>active-request-scorer</code>: fewest requests in flight, because decode is limited by how many requests share the GPU. Try it with <a href="#ranker" data-rk="dec">P/D decode profile</a> in the ranker.</td></tr>
+<tr><td data-l="Profile"><code>prefill</code>, only when the decider says yes</td><td data-l="Filters"><code>prefill-filter</code> keeps <code>prefill</code>, <code>encode-prefill</code>, <code>prefill-decode</code>, <code>both</code> or <code>encode-prefill-decode</code> (not unlabelled pods), then <code>prefix-cache-affinity-filter</code> keeps prompts with a shared start on the prefill pods that already hold it</td><td data-l="Scorer"><code>token-load-scorer</code>: least prompt work already queued, because prefill cost grows with prompt tokens. Try it with <a href="#ranker" data-rk="pre">P/D prefill profile</a> in the ranker.</td></tr>
+</tbody></table>
+<p class="note" style="margin-top:10px">Both lists come from <code>guides/pd-disaggregation</code> in llm-d and the ODH <code>default-pd</code> preset; the picker is <code>max-score-picker</code> in both. The EPP answers the proxy with the decode pod as the destination and puts the prefill pod in <code>x-llm-d-prefiller-host-port</code>. Requests on paths the sidecar does not split, such as <code>/v1/embeddings</code>, always run decode only.</p>
+
+<h3 style="margin-top:28px">The deciders</h3>
+<table class="diff stack mini"><thead><tr><th>Decider</th><th>Splits when</th><th>Use it for</th></tr></thead><tbody>
+<tr><td data-l="Decider"><code>always-disagg-pd-decider</code></td><td data-l="Splits when">Every request.</td><td data-l="Use">The upstream guide and the ODH <code>default-pd</code> preset. Simple and predictable.</td></tr>
+<tr><td data-l="Decider"><code>prefix-based-pd-decider</code></td><td data-l="Splits when">The part of the prompt not cached on the chosen decode pod is at least <code>nonCachedTokens</code>, and the prompt is at least <code>promptTokens</code> long. Both default to 0, and <code>nonCachedTokens: 0</code> turns the decider off.</td><td data-l="Use">Mixed traffic: short or mostly cached prompts stay on the decode pod and skip the extra hop. It reads the prefix match from <code>approx-prefix-cache-producer</code> unless you name another producer.</td></tr>
+<tr><td data-l="Decider">none</td><td data-l="Splits when">Never. <code>disagg-profile-handler</code> with no <code>deciders.prefill</code> is decode only.</td><td data-l="Use">Keeping one config while you test.</td></tr>
+</tbody></table>
+<p class="note" style="margin-top:10px"><code>stageOrder</code> is <code>decode-first</code> by default, so the decider can look at the decode pod it just picked. <code>prefill-first</code> picks the prefill pod first so the decode pick can prefer a pod close to it. Newer llm-d-router code after v1.1.0 adds two alpha deciders that wrap another one: <code>nixl-health-pd-decider</code> stops splitting for a decode pod whose KV transfers keep failing, and <code>kv-compat-pd-decider</code> only pairs pods whose KV cache formats match. Source: <code>profilehandler/disagg/README.md</code> and <code>docs/disaggregation.md</code> in llm-d/llm-d-router.</p>
+
+<h3 style="margin-top:28px">When it pays off</h3>
+<div class="lvl">
+<div><h3>Good fit</h3><p>Medium to large models (the guide uses gpt-oss-120b), long prompts with shorter answers (10k in and 1k out, not 200 and 200), and sparse mixture-of-experts models with wide expert parallel.</p></div>
+<div><h3>What it needs</h3><p>An RDMA network between nodes (without it NIXL falls back to TCP, fine only for testing), a KV transfer connector (NixlConnector by default) and the routing sidecar on every decode pod.</p></div>
+<div><h3>What it costs</h3><p>A little more time to first token and an extra network hop. You also tune two pools: for example 8 prefill pods at TP=1 and 2 decode pods at TP=4 for 5k in and 250 out on gpt-oss-120b.</p></div>
+</div>
+<p class="note" style="margin-top:10px">Source: <code>docs/architecture/disaggregation/pd-disaggregation.md</code> in llm-d/llm-d. The guide also runs one EPP replica, because the in-flight token counts the prefill scorer uses live in each EPP's memory.</p>
+
+<h3 style="margin-top:28px">How to turn it on</h3>
+<div class="two" id="pdcfg"></div>
+</div></section>
+
+<section class="band" id="flow"><div class="wrap">
 <h2>Flow control</h2>
 <p>Scoring answers "which pod". Flow control answers "should this request go out now, or wait". It is off by default. When you turn it on, it sits inside the EPP, <b>after</b> the request is parsed and <b>before</b> the scheduler filters, scores and picks. If every pod is busy, the request waits in a queue in the EPP instead of piling up in a vLLM queue, so the pod choice is made late, when a pod is actually free.</p>
 <div class="stage"><div class="scroll"><svg id="fcsvg" viewBox="0 0 1000 250" role="img" aria-label="Where flow control sits: proxy, then EPP parse, then flow control, then scheduler, then pod"></svg></div></div>
@@ -229,7 +278,7 @@
 <p class="note" style="margin-top:12px">With flow control off, requests with negative priority still get a 429 when the pool is saturated; everything else goes straight to the scheduler. Queues live in EPP memory and are lost if the EPP restarts. With <code>failureMode: FailOpen</code>, traffic bypasses the EPP when it is down, so flow control does not apply then. Sources: <code>docs/architecture/router/flow-control.md</code> and <code>guides/flow-control</code> in llm-d/llm-d.</p>
 </div></section>
 
-<section class="band" id="updown"><div class="wrap">
+<section class="band" id="updown" style="background:var(--card)"><div class="wrap">
 <h2>Upstream and downstream</h2>
 <p>Same router, two ways to run it. Upstream llm-d gives you Helm charts and guides, and you assemble the pieces. Downstream, Open Data Hub (and OpenShift AI) wraps the same images in KServe's <code>LLMInferenceService</code>, and its controller writes the Gateway API objects, the EPP and the sidecar for you.</p>
 <table class="diff stack"><thead><tr><th>Piece</th><th>Upstream llm-d</th><th>Downstream Open Data Hub</th></tr></thead><tbody id="udt"></tbody></table>

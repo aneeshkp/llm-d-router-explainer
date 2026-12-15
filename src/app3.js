@@ -10,6 +10,8 @@
    note:'Filters: utilization-detector only. Weights from default-plugins.yaml; change them to see the ranking move.'},
   aff:{t:'Optimized baseline (ODH default)',sc:[['token-load-scorer',1,'tok']],sl:['q','kv','pre','tok'],aff:true,
    note:'Filters: utilization-detector, then prefix-cache-affinity-filter keeps pods holding 80% or more of the prompt (all pods if none do). The real filter also lets go of a sticky pod when its estimated time to first token is too long.'},
+  pre:{t:'P/D prefill profile',sc:[['token-load-scorer',1,'tok']],sl:['q','kv','pre','tok'],aff:true,
+   note:'Filters: utilization-detector, prefill-filter (all four pods here are prefill pods), then prefix-cache-affinity-filter keeps pods holding 80% or more of the prompt (all pods if none do). Runs only when the decider says split. From guides/pd-disaggregation and the ODH default-pd preset.'},
   dec:{t:'P/D decode profile',sc:[['active-request-scorer',1,'act']],sl:['q','kv','act'],
    note:'Filters: utilization-detector and decode-filter (all four pods here are decode pods). From guides/pd-disaggregation and the ODH default-pd preset.'}};
  const SL={q:['Waiting queue',0,12,1,''],kv:['KV cache used',0,100,1,'%'],pre:['Prompt cached',0,100,1,'%'],tok:['In-flight tokens',0,4200,50,'k'],act:['Active requests',0,20,1,'']};
