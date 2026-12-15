@@ -165,6 +165,16 @@
 <p>Scoring answers "which pod". Flow control answers "should this request go out now, or wait". It is off by default. When you turn it on, it sits inside the EPP, <b>after</b> the request is parsed and <b>before</b> the scheduler filters, scores and picks. If every pod is busy, the request waits in a queue in the EPP instead of piling up in a vLLM queue, so the pod choice is made late, when a pod is actually free.</p>
 <div class="stage"><div class="scroll"><svg id="fcsvg" viewBox="0 0 1000 250" role="img" aria-label="Where flow control sits: proxy, then EPP parse, then flow control, then scheduler, then pod"></svg></div></div>
 
+<h3 style="margin-top:28px">What it adds, and is it only for many tenants?</h3>
+<p>Partly. The llm-d docs call it "pool defense and multi-tenancy". It fixes four problems that exist without it, and only the first one needs more than one tenant.</p>
+<div class="lvl why4">
+<div><h3>Noisy neighbor</h3><p>One tenant sending huge prompts can fill a pod's KV cache and queue and starve everyone else. A fairness policy gives each tenant a turn.</p></div>
+<div><h3>Priority inversion</h3><p>vLLM batches by arrival, not by business priority, so a live chat can wait behind an offline batch job. Priority bands send the important traffic first.</p></div>
+<div><h3>Early, locked-in routing</h3><p>Once a request sits in a vLLM queue the EPP can't move it. Waiting in the EPP means the pod is chosen when one is actually free, often a better one.</p></div>
+<div><h3>Overload</h3><p>Counting requests per second fails for LLMs because one long prompt costs as much as hundreds of short ones. Flow control watches real saturation (queue, KV cache, concurrency) and sheds low priority traffic with a 429.</p></div>
+</div>
+<p class="note" style="margin-top:12px">Two things to know for multi-tenant use. The default fairness policy, <code>global-strict-fairness-policy</code>, ignores tenants and serves one global order, so for per-tenant fairness you set <code>round-robin-fairness-policy</code> (the flow-control guide does). And clients should not set the tenant and priority headers themselves in production: the docs say to strip them and add them at a trusted gateway or auth layer from the API key.</p>
+
 <h3 style="margin-top:28px">Three decisions, in order</h3>
 <div class="lvl">
 <div><b>1</b><h3>Priority band</h3><p>Higher priority always goes first. Priority comes from the <code>InferenceObjective</code> named in the <code>x-llm-d-inference-objective</code> header. No header means priority 0.</p></div>
