@@ -1,0 +1,1587 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llm-d Router, explained</title>
+<meta name="description" content="How the llm-d Router picks a model server for every LLM request: Gateway API and InferencePool, the Endpoint Picker, its sidecars, routing plugins for each workload, an interactive scorer ranking, and flow control. Upstream llm-d and downstream Open Data Hub.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://aneeshkp.github.io/llm-d-router-explainer/">
+<meta property="og:title" content="llm-d Router, explained">
+<meta property="og:description" content="Follow one LLM request through the Gateway, the Endpoint Picker, flow control and the scorers, then rank pods yourself. Upstream llm-d and downstream Open Data Hub, built up one block at a time.">
+<meta property="og:image" content="https://aneeshkp.github.io/llm-d-router-explainer/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Diagram of a request passing through the llm-d Router proxy and Endpoint Picker to the best model server pod">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="llm-d Router, explained">
+<meta name="twitter:description" content="Gateway API, the Endpoint Picker, sidecars, routing plugins by workload, a live scorer ranking and flow control, step by step.">
+<meta name="twitter:image" content="https://aneeshkp.github.io/llm-d-router-explainer/og-image.png">
+<meta name="claude:search" content="A project page explaining the llm-d Router (formerly the llm-d inference scheduler): the proxy plus Endpoint Picker (EPP), Gateway API Inference Extension InferencePool, HTTPRoute and Gateway, InferenceObjective and InferenceModelRewrite, the Envoy sidecar in standalone mode and the P/D disaggregation routing sidecar, EndpointPickerConfig, filters, scorers and pickers by workload, an interactive scorer ranker, and flow control with priority bands, fairness, ordering and saturation detection. Covers upstream llm-d and downstream Open Data Hub KServe LLMInferenceService.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--soft:light-dark(#3d5a66,#9fc3d0);--card:light-dark(#ffffff,#0b3242);--line:light-dark(#b5d6e1,#1d4a5c);--pink:#ff2e7e;--deep:#06222e;--ice:#dff1f7;--code:light-dark(#06222e,#031820)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.08;margin:0}
+h1{font-size:clamp(38px,6vw,64px);letter-spacing:-.02em}
+h2{font-size:clamp(28px,3.6vw,42px);margin-bottom:14px}
+h3{font-size:20px;font-weight:500;margin-bottom:6px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:inherit}
+.band{padding-block:clamp(32px,5vw,72px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:18px;align-items:center;padding:12px max(5vw,16px);overflow-x:auto}
+nav b{font-family:"Space Grotesk";font-size:18px;white-space:nowrap}
+nav a{text-decoration:none;color:var(--soft);white-space:nowrap;font-size:15px}
+nav a:hover{color:var(--pink)}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,56px);align-items:center}
+.lede{font-size:clamp(17px,1.6vw,20px);color:var(--soft);margin-top:18px}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:10px;text-decoration:none;font-weight:600;border:2px solid var(--ink)}
+.btn.p{background:var(--pink);border-color:var(--pink);color:#fff}
+.btn:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+#pipe{width:100%;height:auto;display:block}
+#pipe .box{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+#pipe .hot{fill:var(--pink);stroke:none}
+#pipe .ink{fill:var(--ink)}
+#pipe text{font:500 13px Inter,sans-serif;fill:var(--ink)}
+#pipe .sm{font-size:11px;fill:var(--soft)}
+#pipe .w{fill:#fff}
+#pipe path{fill:none;stroke:var(--soft);stroke-width:1.6}
+#pipe .dash{stroke-dasharray:5 5}
+.figs{background:var(--deep);color:var(--ice)}
+.figs .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.fig b{display:block;font:700 clamp(34px,5vw,58px)/1 "Space Grotesk",sans-serif}
+.fig b em{font-style:normal;color:var(--pink)}
+.fig span{color:#9fc3d0;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.card p{color:var(--soft);margin:0;font-size:15.5px}
+.lab{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,4fr);gap:28px;margin-top:20px;align-items:start}
+#sim{width:100%;height:300px;display:block;background:var(--bg);border:1px solid var(--line);border-radius:14px}
+.ctl label{display:flex;justify-content:space-between;font-weight:600;font-size:15px}
+.ctl output{font-family:"Space Grotesk";color:var(--pink)}
+.sl[hidden]{display:none}
+.presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
+.presets button{min-height:64px;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);text-align:left;font:600 15px Inter;cursor:pointer}
+.presets button small{display:block;font-weight:400;color:var(--soft);font-size:13px;margin-top:2px}
+.presets button[aria-checked=true]{border-color:var(--pink);background:var(--pink);color:#fff}
+.presets button[aria-checked=true] small{color:#ffe0ec}
+.why{margin-top:14px;font-size:16px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+.tiles div{background:var(--bg);border-radius:12px;padding:12px 14px}
+.tiles b{display:block;font:700 28px/1.1 "Space Grotesk",sans-serif}
+.tiles span{font-size:13.5px;color:var(--soft)}
+.ctl pre{font-size:12.5px}
+.gpath{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin-top:10px}
+.gpath div{flex:1 1 150px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14.5px}
+.gpath div b{display:block;font-family:"Space Grotesk";font-weight:500;font-size:16px;margin-bottom:2px}
+.gpath div span{color:var(--soft)}
+@media(max-width:860px){.presets{grid-template-columns:repeat(2,minmax(0,1fr))}}
+input[type=range]{width:100%;height:44px;accent-color:var(--pink)}
+.note{font-size:13.5px;color:var(--soft)}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin-top:10px;color:var(--soft)}
+.key i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.states{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px}
+.st{padding:10px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-weight:600;font-size:15px}
+.st.end{background:var(--pink);border-color:var(--pink);color:#fff}
+.arr{color:var(--soft)}
+.side{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.side .st{font-weight:500;font-size:14px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:20px}
+.codehead{display:flex;justify-content:space-between;align-items:center;margin:16px 0 6px}
+.codehead span{font-weight:600}
+button.copy{min-height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:500 14px Inter;cursor:pointer}
+pre{background:var(--code);color:#dff1f7;border-radius:12px;padding:16px;margin:0;overflow-x:auto;font:13.5px/1.55 "JetBrains Mono",ui-monospace,monospace}
+code{overflow-wrap:anywhere}
+.chain{display:flex;flex-direction:column;gap:6px;margin:14px 0}
+.chain div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:15px}
+.chain div:last-child{background:var(--pink);color:#fff;border-color:var(--pink)}
+.chain small{display:block;color:var(--soft);font-size:13px}
+.chain div:last-child small{color:#ffe0ec}
+.diff{width:100%;border-collapse:collapse;margin-top:16px;font-size:15px}
+.diff th,.diff td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.diff th{font-family:"Space Grotesk";font-weight:500}
+footer{background:var(--deep);color:var(--ice)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between}
+footer a{color:var(--ice)}
+@media(max-width:860px){.hero,.lab,.two{grid-template-columns:minmax(0,1fr)}.grid{grid-template-columns:minmax(0,1fr)}.figs .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){#pipe .dot{display:none}}
+
+.qref{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:28px;margin-top:20px;align-items:start}
+#full{max-height:780px;overflow:auto}
+.gates td:first-child{white-space:nowrap}
+.gates td:nth-child(2){color:var(--soft)}
+@media(max-width:860px){.qref{grid-template-columns:minmax(0,1fr)}}
+.sbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:18px}
+button.btn{background:transparent;color:var(--ink);font:600 16px Inter,sans-serif;cursor:pointer}
+button.btn.p{background:var(--pink);color:#fff}
+.tg{display:inline-flex;gap:8px;align-items:center;min-height:44px;font-size:15px;cursor:pointer}
+.tg input{width:20px;height:20px;accent-color:var(--pink)}
+.stage{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}
+.scroll{overflow-x:auto}
+#scene{display:block;width:100%;min-width:780px;height:auto}
+#scene .pan{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+#scene .lane{fill:var(--card);stroke:var(--line)}
+#scene .t{font:500 13px Inter,sans-serif;fill:var(--ink)}
+#scene .ts{font:400 11.5px Inter,sans-serif;fill:var(--soft)}
+#scene .th{font:600 14px Inter,sans-serif;fill:var(--ink)}
+#scene .big{font:700 30px 'Space Grotesk',sans-serif;fill:var(--ink)}
+#scene .qd{fill:var(--line);transition:fill .3s}
+#scene .qd.on{fill:var(--pink)}
+#scene .qd.rt{fill:#f5a623}
+#scene .gate{fill:var(--ink);transition:opacity .3s}
+#scene .gate.open{fill:var(--pink)}
+#scene .id{fill:#7fb6c8;transition:opacity .2s}
+#scene .bd{fill:var(--pink);transition:opacity .2s}
+#scene .sat{fill:var(--soft)}
+#scene .sat.hot{fill:var(--pink)}
+#scene .sl0{fill:var(--line)}
+#scene .sl0.si{fill:#7fb6c8}
+#scene .sl0.sb{fill:var(--pink)}
+#scene .pill{fill:var(--line)}
+#scene .pill.in_progress,#scene .pill.finalizing{fill:#7fb6c8}
+#scene .pill.completed{fill:var(--pink)}
+#scene .pill.expired{fill:#f5a623}
+#scene .pillt{font:600 13px Inter,sans-serif;fill:#06222e}
+#scene .pill.completed+.pillt{fill:#fff}
+#scene .xx{stroke:var(--pink);stroke-width:4;fill:none;transition:opacity .3s}
+#scene .arr2{stroke:var(--soft);stroke-width:1.5;fill:none;stroke-dasharray:3 4}
+#scene .toast{font:600 13px Inter,sans-serif;fill:var(--ink)}
+#scene .pk{fill:var(--pink)}#scene .rk{fill:#f5a623}#scene .ek{fill:var(--ink)}#scene .ck{fill:#7fb6c8}
+.phases{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.phases button{min-height:40px;padding:6px 12px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer}
+.phases button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.narr{margin-top:12px;min-height:150px}
+.narr p{margin-top:6px;max-width:78ch}
+
+.odh{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:24px;margin-top:16px;align-items:start}
+.odhmap{display:flex;flex-direction:column;gap:0}
+.odhmap button{position:relative;text-align:left;min-height:56px;padding:10px 14px;margin-bottom:18px;border-radius:12px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
+.odhmap button:not(:nth-last-child(-n+2))::after{content:"";position:absolute;left:24px;bottom:-20px;width:2px;height:18px;background:var(--soft)}
+.odhmap button:nth-last-child(2){margin-bottom:28px}
+.odhmap button small{display:block;font-weight:400;font-size:13px;color:var(--soft)}
+.odhmap .on-you{border-style:dashed}
+.odhmap .on-run{border-color:var(--pink)}
+.odhmap .on-dep{background:var(--bg)}
+.odhmap button[aria-selected=true]{background:var(--pink);border-color:var(--pink);color:#fff}
+.odhmap button[aria-selected=true] small{color:#ffe0ec}
+.odhd{position:sticky;top:70px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;min-height:320px}
+.odhd h3{margin-top:6px}.odhd h4{margin-top:12px;font-size:14px;color:var(--soft)}
+.odhd ul{margin:4px 0 0 18px;padding:0}.odhd pre{margin-top:10px}
+.otag{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--bg);color:var(--soft)}
+@media(max-width:860px){.odh{grid-template-columns:minmax(0,1fr)}.odhd{position:static}}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:12px;overflow:hidden}
+.seg button{min-height:44px;padding:0 16px;border:0;background:transparent;color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
+.seg button[aria-checked=true]{background:var(--ink);color:var(--bg)}
+
+/* router page additions */
+.blk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:20px}
+.blk button{position:relative;text-align:left;min-height:96px;padding:14px 14px 12px 52px;border-radius:14px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:600 16px Inter,sans-serif;cursor:pointer}
+.blk button i{position:absolute;left:14px;top:14px;width:28px;height:28px;border-radius:50%;background:var(--bg);color:var(--ink);font:700 14px/28px "Space Grotesk",sans-serif;text-align:center;font-style:normal}
+.blk button small{display:block;font-weight:400;color:var(--soft);font-size:13px;margin-top:4px}
+.blk button em{display:inline-block;font-style:normal;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;margin-top:6px;background:var(--bg);color:var(--soft)}
+.blk button[aria-selected=true]{border-color:var(--pink);background:var(--pink);color:#fff}
+.blk button[aria-selected=true] small{color:#ffe0ec}
+.blk button[aria-selected=true] i{background:#fff;color:var(--pink)}
+.blkd{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px}
+.blkd .two{margin-top:8px}
+.blkd h4,.panel h4{margin:10px 0 2px;font:600 13px Inter,sans-serif;color:var(--soft);text-transform:uppercase;letter-spacing:.04em}
+.blkd p,.panel p{font-size:15.5px}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--bg);color:var(--soft);margin-right:6px}
+.tag.up{background:#7fb6c8;color:#06222e}.tag.dn{background:#f5a623;color:#06222e}.tag.pk{background:var(--pink);color:#fff}
+@media(max-width:980px){.blk{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.blk{grid-template-columns:minmax(0,1fr)}}
+
+#scene2{display:block;width:100%;min-width:820px;height:auto}
+#scene2 .pan{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+#scene2 .bx{fill:var(--card);stroke:var(--line);stroke-width:1.5;transition:fill .25s,stroke .25s}
+#scene2 .bx.on{fill:var(--pink);stroke:var(--pink)}
+#scene2 .bx.off{opacity:.35}
+#scene2 .t{font:500 13px Inter,sans-serif;fill:var(--ink)}
+#scene2 .ts{font:400 11.5px Inter,sans-serif;fill:var(--soft)}
+#scene2 .th{font:600 14px "Space Grotesk",Inter,sans-serif;fill:var(--ink)}
+#scene2 .on+text,#scene2 .on+text+text{fill:#fff}
+#scene2 .ln{stroke:var(--soft);stroke-width:1.5;fill:none;stroke-dasharray:4 4}
+#scene2 .ln.hot{stroke:var(--pink);stroke-dasharray:none;stroke-width:2.5}
+#scene2 .tok{fill:var(--pink);stroke:#fff;stroke-width:2;transition:transform .55s cubic-bezier(.4,.1,.2,1)}
+#scene2 .win{fill:none;stroke:var(--pink);stroke-width:3}
+#scene2 .lbl{font:600 11px Inter,sans-serif;fill:var(--soft);letter-spacing:.06em}
+@media(prefers-reduced-motion:reduce){#scene2 .tok{transition:none}}
+
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px}
+.mode{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:18px}
+.objs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:12px 0}
+.objs span{padding:8px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:14.5px}
+.objs span b{font-family:"Space Grotesk";font-weight:500}
+.objs span.k{background:var(--pink);border-color:var(--pink);color:#fff}
+.objs .arr{border:0;background:none;padding:0;color:var(--soft)}
+
+.tl{list-style:none;margin:12px 0 0;padding:0;counter-reset:tl}
+.tl li{position:relative;padding:0 0 14px 40px;counter-increment:tl;font-size:15px}
+.tl li::before{content:counter(tl);position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;background:var(--bg);border:1.5px solid var(--line);font:700 13px/24px "Space Grotesk";text-align:center}
+.tl li::after{content:"";position:absolute;left:12.5px;top:28px;bottom:2px;width:1.5px;background:var(--line)}
+.tl li:last-child::after{display:none}
+.tl li b{display:block;font-family:"Space Grotesk";font-weight:500;font-size:16px}
+.tl li span{color:var(--soft)}
+.tl li.hot::before{background:var(--pink);border-color:var(--pink);color:#fff}
+
+#podsvg{display:block;width:100%;height:auto}
+#podsvg .pod{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+#podsvg .c{fill:var(--card);stroke:var(--line);stroke-width:1.5;transition:opacity .3s,fill .3s}
+#podsvg .c.side{stroke:var(--pink);stroke-width:2}
+#podsvg .c.hid{opacity:.12}
+#podsvg .c.run{fill:var(--pink)}
+#podsvg text{font:500 12.5px Inter,sans-serif;fill:var(--ink)}
+#podsvg .ts{font-size:11px;fill:var(--soft)}
+#podsvg .run+text,#podsvg .run+text+text{fill:#fff}
+
+.anat{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:22px;margin-top:18px;align-items:start}
+.anat .secs{display:flex;flex-direction:column;gap:8px}
+.anat .secs button{text-align:left;min-height:52px;padding:8px 14px;border-radius:12px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:600 15px "JetBrains Mono",ui-monospace,monospace;cursor:pointer}
+.anat .secs button small{display:block;font:400 13px Inter,sans-serif;color:var(--soft)}
+.anat .secs button[aria-selected=true]{border-color:var(--pink);background:var(--pink);color:#fff}
+.anat .secs button[aria-selected=true] small{color:#ffe0ec}
+pre .hl{background:rgba(255,46,126,.28);display:inline-block;width:100%}
+pre .dim{opacity:.45}
+@media(max-width:860px){.anat{grid-template-columns:minmax(0,1fr)}}
+
+.wl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
+.wl button{min-height:70px;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);text-align:left;font:600 15px Inter;cursor:pointer}
+.wl button small{display:block;font-weight:400;color:var(--soft);font-size:13px;margin-top:2px}
+.wl button[aria-checked=true]{border-color:var(--pink);background:var(--pink);color:#fff}
+.wl button[aria-checked=true] small{color:#ffe0ec}
+@media(max-width:980px){.wl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.pipe2{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:14px}
+.pipe2>div{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px}
+.pipe2>div>b{display:block;font:600 12px Inter;color:var(--soft);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px}
+.chip{display:inline-block;margin:0 4px 6px 0;padding:3px 9px;border-radius:8px;background:var(--card);border:1px solid var(--line);font:13px "JetBrains Mono",ui-monospace,monospace}
+.chip em{font-style:normal;color:var(--pink);font-weight:700;margin-left:4px}
+.chip.no{opacity:.5}
+@media(max-width:860px){.pipe2{grid-template-columns:minmax(0,1fr)}}
+
+.rk{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:24px;margin-top:18px;align-items:start}
+.pods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.podc{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px}
+.podc.win{border-color:var(--pink)}
+.podc.out{opacity:.5}
+.podc h3{font-size:17px;display:flex;justify-content:space-between;align-items:center}
+.podc h3 span{font:600 11px Inter;padding:2px 8px;border-radius:999px;background:var(--bg);color:var(--soft)}
+.podc.win h3 span{background:var(--pink);color:#fff}
+.podc label{display:block;font-size:12.5px;color:var(--soft);margin-top:4px}
+.podc label output{float:right;color:var(--ink);font-weight:600}
+.podc input[type=range]{height:28px}
+.bars{display:flex;flex-direction:column;gap:10px;margin-top:6px}
+.bar{display:grid;grid-template-columns:84px minmax(0,1fr) 48px;gap:8px;align-items:center;font-size:14px}
+.bar .tr{height:26px;border-radius:7px;background:var(--bg);display:flex;overflow:hidden}
+.bar .tr i{display:block;height:100%;transition:width .3s}
+.bar b{font-family:"Space Grotesk";text-align:right}
+.bar.out b{color:var(--soft)}
+.c0{background:#7fb6c8}.c1{background:#f5a623}.c2{background:var(--pink)}.c3{background:#b48cff}.c4{background:#5ed3a0}
+.weights{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.weights label{font-size:13.5px;font-weight:600;display:flex;justify-content:space-between}
+.weights output{color:var(--pink)}
+.verdict{margin-top:14px;padding:12px 14px;border-radius:12px;background:var(--bg);font-size:15px}
+.verdict b{color:var(--pink)}
+.math{font:13px/1.6 "JetBrains Mono",ui-monospace,monospace;color:var(--soft);margin-top:8px;white-space:pre-wrap}
+@media(max-width:980px){.rk{grid-template-columns:minmax(0,1fr)}.pods{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+#fcsvg{display:block;width:100%;min-width:760px;height:auto}
+#fcsvg .bx{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+#fcsvg .bx.hot{fill:var(--pink);stroke:var(--pink)}
+#fcsvg .grp{fill:none;stroke:var(--pink);stroke-width:2;stroke-dasharray:6 5}
+#fcsvg text{font:500 13px Inter,sans-serif;fill:var(--ink)}
+#fcsvg .ts{font-size:11.5px;fill:var(--soft)}
+#fcsvg .hot+text,#fcsvg .hot+text+text{fill:#fff}
+#fcsvg path{stroke:var(--soft);stroke-width:1.6;fill:none}
+#fcsvg .pk{fill:var(--pink);font-weight:600}
+
+#qsvg{display:block;width:100%;min-width:720px;height:auto}
+#qsvg .lane{fill:var(--bg);stroke:var(--line)}
+#qsvg text{font:500 12.5px Inter,sans-serif;fill:var(--ink)}
+#qsvg .ts{font-size:11px;fill:var(--soft)}
+#qsvg .gate{fill:var(--ink)}
+#qsvg .gate.open{fill:var(--pink)}
+#qsvg .slot{fill:var(--card);stroke:var(--line)}
+#qsvg .slot.busy{fill:#7fb6c8;stroke:none}
+#qsvg .rq{transition:transform .35s ease,opacity .35s}
+#qsvg .gauge{fill:var(--line)}
+#qsvg .gfill{fill:var(--pink);transition:width .3s}
+.cnt{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}
+.cnt div{background:var(--bg);border-radius:12px;padding:10px 12px}
+.cnt b{display:block;font:700 24px/1.1 "Space Grotesk",sans-serif}
+.cnt span{font-size:13px;color:var(--soft)}
+@media(max-width:700px){.cnt{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ctl2{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 22px;margin-top:14px}
+.ctl2 label{display:flex;justify-content:space-between;font-weight:600;font-size:14.5px}
+.ctl2 output{font-family:"Space Grotesk";color:var(--pink)}
+@media(max-width:860px){.ctl2{grid-template-columns:minmax(0,1fr)}}
+.lvl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:16px}
+.lvl>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.lvl>div b{display:block;font:700 30px/1 "Space Grotesk";color:var(--pink)}
+.lvl>div h3{margin-top:6px}
+.lvl>div p{font-size:15px;color:var(--soft);margin:0}
+@media(max-width:860px){.lvl{grid-template-columns:minmax(0,1fr)}}
+.mini{font-size:14px}
+.mini td,.mini th{padding:7px 10px}
+td code,p code,li code{font:13.5px "JetBrains Mono",ui-monospace,monospace;background:var(--bg);padding:1px 5px;border-radius:5px}
+.figs code{background:transparent}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13.5px;color:var(--soft);margin-top:8px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.toc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:20px}
+.toc a{display:block;text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-weight:600}
+.toc a small{display:block;font-weight:400;color:var(--soft);font-size:13px}
+.toc a:hover{border-color:var(--pink)}
+@media(max-width:860px){.toc{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+<b>llm-d Router</b>
+<a href="#blocks">Building blocks</a>
+<a href="#journey">One request</a>
+<a href="#gateway">Gateway API</a>
+<a href="#sidecars">Sidecars</a>
+<a href="#config">Routing config</a>
+<a href="#workloads">Plugins by workload</a>
+<a href="#ranker">Plugin ranker</a>
+<a href="#flow">Flow control</a>
+<a href="#updown">Upstream and downstream</a>
+<button class="copy" id="theme" type="button" aria-label="Switch between dark and light">Light</button>
+</div></nav>
+
+<header class="band"><div class="wrap hero">
+<div>
+<h1>llm-d Router, explained</h1>
+<p class="lede">A normal load balancer spreads requests evenly. LLM requests are not even: one prompt is 50 tokens, the next is 40,000, and a pod that already holds your prompt in its KV cache can answer far faster. The llm-d Router looks at every request and every pod, then sends the request to the pod most likely to answer it quickly.</p>
+<p class="lede" style="margin-top:6px">This page builds it up one piece at a time: the Gateway API objects, the Endpoint Picker and its sidecars, the plugins for each workload, and flow control.</p>
+<div class="btns"><a class="btn p" href="#journey">Follow one request</a><a class="btn" href="#ranker">Rank pods yourself</a><a class="btn" href="https://github.com/llm-d/llm-d-router">GitHub repo</a></div>
+</div>
+<svg id="pipe" viewBox="0 0 680 330" role="img" aria-label="A client request goes to the proxy, the proxy asks the Endpoint Picker which pod to use over ext-proc, then forwards the request to the chosen pod">
+<rect class="box" x="10" y="135" width="104" height="60" rx="10"/><text x="62" y="161" text-anchor="middle">Client</text><text class="sm" x="62" y="179" text-anchor="middle">OpenAI API call</text>
+<rect class="box" x="160" y="122" width="150" height="86" rx="12"/><text x="235" y="152" text-anchor="middle">Proxy</text><text class="sm" x="235" y="171" text-anchor="middle">Gateway, or Envoy</text><text class="sm" x="235" y="187" text-anchor="middle">in standalone mode</text>
+<rect class="box" x="120" y="236" width="380" height="84" rx="12"/><text x="140" y="256">Endpoint Picker (EPP)</text>
+<rect class="box" x="134" y="266" width="76" height="40" rx="8"/><text class="sm" x="172" y="290" text-anchor="middle">parse</text>
+<rect class="hot" x="218" y="266" width="110" height="40" rx="8"/><text class="w sm" x="273" y="290" text-anchor="middle" style="fill:#fff">flow control</text>
+<rect class="box" x="336" y="266" width="152" height="40" rx="8"/><text class="sm" x="412" y="290" text-anchor="middle">filter · score · pick</text>
+<path d="M114 165 H160"/><path class="dash" d="M235 208 V236"/><text class="sm" x="244" y="226">ext-proc gRPC :9002</text>
+<g id="pods">
+<rect class="box" x="530" y="30" width="140" height="54" rx="10"/><text x="546" y="54">pod A</text><text class="sm" x="546" y="72">vLLM · queue 6</text>
+<rect class="hot" x="530" y="98" width="140" height="54" rx="10"/><text class="w" x="546" y="122">pod B</text><text class="w sm" x="546" y="140" style="fill:#ffe0ec">prompt cached</text>
+<rect class="box" x="530" y="166" width="140" height="54" rx="10"/><text x="546" y="190">pod C</text><text class="sm" x="546" y="208">vLLM · KV 85%</text>
+<rect class="box" x="530" y="234" width="140" height="54" rx="10"/><text x="546" y="258">pod D</text><text class="sm" x="546" y="276">vLLM · idle, cold</text>
+</g>
+<path class="dash" d="M310 150 C420 150 420 57 530 57"/><path d="M310 160 C420 160 420 125 530 125" style="stroke:var(--pink);stroke-width:2.5"/><path class="dash" d="M310 170 C420 170 420 193 530 193"/><path class="dash" d="M310 180 C420 180 420 261 530 261"/>
+<circle class="dot" r="7" fill="#ff2e7e"><animateMotion dur="5s" repeatCount="indefinite" path="M114 165 H235 V286 V165 C420 160 420 125 530 125"/></circle>
+</svg>
+</div></header>
+
+<section class="figs band" aria-label="Key numbers"><div class="wrap">
+<div class="fig"><b>1<em>:</em>1</b><span>one Endpoint Picker per InferencePool</span></div>
+<div class="fig"><b>9002</b><span>the gRPC port where the proxy asks the EPP which pod to use</span></div>
+<div class="fig"><b>3<em>·</em>2<em>·</em>2</b><span>default weights: prefix cache, queue, KV cache</span></div>
+<div class="fig"><b>50<em>ms</em></b><span>how often the EPP refreshes pod metrics</span></div>
+</div></section>
+
+<section class="band" id="blocks"><div class="wrap">
+<h2>The building blocks</h2>
+<p>Eight pieces make the whole router. Click each one, in order. Each card says what the piece does, who creates it upstream in llm-d, and who creates it downstream in Open Data Hub (OpenShift AI), where one <code>LLMInferenceService</code> makes most of them for you.</p>
+<div class="legend"><span><i style="background:#7fb6c8"></i>Kubernetes Gateway API and Inference Extension</span><span><i style="background:var(--pink)"></i>llm-d Router</span><span><i style="background:#f5a623"></i>model server</span></div>
+<div class="blk" id="blk" role="tablist" aria-label="Building blocks"></div>
+<div class="blkd" id="blkd" role="tabpanel" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="journey" style="background:var(--card)"><div class="wrap">
+<h2>Follow one request</h2>
+<p>Press play to watch one chat request travel from the client to a GPU and back. Turn flow control and prefill/decode split on or off to see which steps change. Link straight here with <code>#journey</code>.</p>
+<div class="sbar">
+<button class="btn p" id="jplay" type="button">Play</button>
+<button class="btn" id="jprev" type="button" aria-label="Previous step">Back</button>
+<button class="btn" id="jnext" type="button" aria-label="Next step">Next</button>
+<label class="tg"><input type="checkbox" id="jfc"> Flow control on</label>
+<label class="tg"><input type="checkbox" id="jpd"> Prefill/decode split</label>
+</div>
+<div class="stage"><div class="scroll"><svg id="scene2" viewBox="0 0 980 360" role="img" aria-label="Animated request path through the llm-d Router"></svg></div></div>
+<div class="phases" id="jsteps" role="tablist" aria-label="Steps"></div>
+<div class="narr" id="jnarr" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="gateway"><div class="wrap">
+<h2>Gateway API: how traffic reaches the router</h2>
+<p>The router plugs into the standard Kubernetes Gateway API. The key idea from the Gateway API Inference Extension: an <code>HTTPRoute</code> can point at an <code>InferencePool</code> instead of a Service. An InferencePool looks like a Service (it selects pods by label) but it also names an Endpoint Picker. When the proxy sees an InferencePool backend, it stops choosing a pod itself and asks the EPP.</p>
+<div class="mode"><div class="seg" role="radiogroup" aria-label="Deployment mode" id="gwmode">
+<button type="button" role="radio" aria-checked="true" data-m="gw">Gateway mode</button>
+<button type="button" role="radio" aria-checked="false" data-m="sa">Standalone mode</button>
+<button type="button" role="radio" aria-checked="false" data-m="odh">Open Data Hub</button>
+</div></div>
+<div id="gwbody"></div>
+<h3 style="margin-top:28px">The InferencePool, field by field</h3>
+<table class="diff stack mini"><thead><tr><th>Field</th><th>What it does</th><th>Example</th></tr></thead><tbody>
+<tr><td data-l="Field"><code>selector.matchLabels</code></td><td data-l="Does">Which pods are model servers in this pool. Same idea as a Service selector.</td><td data-l="Example"><code>llm-d.ai/guide: optimized-baseline</code></td></tr>
+<tr><td data-l="Field"><code>targetPorts</code></td><td data-l="Does">Port the proxy sends traffic to on each pod. Several ports means several data parallel ranks per pod (Wide EP uses 8000 to 8007).</td><td data-l="Example"><code>- number: 8000</code></td></tr>
+<tr><td data-l="Field"><code>appProtocol</code></td><td data-l="Does">HTTP, or HTTPS when the model servers serve TLS.</td><td data-l="Example"><code>http</code></td></tr>
+<tr><td data-l="Field"><code>endpointPickerRef</code></td><td data-l="Does">The Service of the EPP that picks pods for this pool, and its gRPC port.</td><td data-l="Example"><code>name: my-pool-epp, port: 9002</code></td></tr>
+<tr><td data-l="Field"><code>endpointPickerRef.failureMode</code></td><td data-l="Does">What the proxy does if the EPP is down. <code>FailClose</code> (API default) returns an error. <code>FailOpen</code> sends traffic to some pod without the EPP, so without smart routing and without flow control.</td><td data-l="Example"><code>FailOpen</code> in llm-d recipes and ODH</td></tr>
+</tbody></table>
+<p class="note" style="margin-top:10px">Source: <code>api/v1/inferencepool_types.go</code> in kubernetes-sigs/gateway-api-inference-extension, which now owns only InferencePool and the Endpoint Picker Protocol. The EPP itself, InferenceObjective and InferenceModelRewrite live in llm-d/llm-d-router.</p>
+</div></section>
+
+<section class="band" id="sidecars" style="background:var(--card)"><div class="wrap">
+<h2>The sidecars and how they start</h2>
+<p>Two different sidecars show up around the router. They do different jobs and start in different ways, so it helps to keep them apart.</p>
+<div class="mode"><div class="seg" role="radiogroup" aria-label="Which sidecar" id="scmode">
+<button type="button" role="radio" aria-checked="true" data-m="pd">Routing sidecar on decode pods</button>
+<button type="button" role="radio" aria-checked="false" data-m="envoy">Envoy sidecar in the EPP pod</button>
+</div></div>
+<div class="two" style="margin-top:16px">
+<div>
+<svg id="podsvg" viewBox="0 0 520 330" role="img" aria-label="Containers inside the pod and the order they start"></svg>
+<div class="sbar"><button class="btn p" id="scplay" type="button">Start the pod</button><span class="note" id="scnote"></span></div>
+</div>
+<div><ol class="tl" id="sctl"></ol></div>
+</div>
+<div id="scyaml"></div>
+</div></section>
+
+<section class="band" id="config"><div class="wrap">
+<h2>How routing is configured</h2>
+<p>All routing behaviour lives in one file: an <code>EndpointPickerConfig</code> (<code>apiVersion: llm-d.ai/v1</code>). It is not a Kubernetes custom resource. The EPP reads it once at startup from <code>--config-file</code> or <code>--config-text</code>. Upstream you pass it through Helm values (<code>router.epp.pluginsCustomConfig</code>). In Open Data Hub you put it in <code>spec.router.scheduler.config.inline</code> or point <code>config.ref</code> at a ConfigMap.</p>
+<p>Click a section to see what it controls.</p>
+<div class="anat">
+<div class="secs" id="anatbtn" role="tablist" aria-label="Config sections"></div>
+<div><div class="panel" id="anatd" aria-live="polite"></div>
+<div class="codehead"><span>EndpointPickerConfig</span><button class="copy" type="button" data-copy="anatpre">Copy</button></div>
+<pre id="anatpre"></pre></div>
+</div>
+<h3 style="margin-top:28px">What you get without writing anything</h3>
+<table class="diff stack mini"><thead><tr><th>If you leave out</th><th>The EPP adds</th></tr></thead><tbody>
+<tr><td data-l="Left out">schedulingProfiles</td><td data-l="Added">One profile named <code>default</code> that uses every filter, scorer and picker you declared.</td></tr>
+<tr><td data-l="Left out">a profile handler</td><td data-l="Added"><code>single-profile-handler</code>. Two or more profiles need <code>disagg-profile-handler</code> or <code>header-profile-handler</code>.</td></tr>
+<tr><td data-l="Left out">a picker</td><td data-l="Added"><code>max-score-picker</code>. Ties are broken in turn (round robin).</td></tr>
+<tr><td data-l="Left out">producers a scorer needs</td><td data-l="Added">The matching data producer, for example <code>approx-prefix-cache-producer</code> for prefix scoring or <code>inflight-load-producer</code> for token load.</td></tr>
+<tr><td data-l="Left out">metrics source</td><td data-l="Added"><code>metrics-data-source</code> and <code>core-metrics-extractor</code>, which read queue depth and KV cache use from each pod.</td></tr>
+<tr><td data-l="Left out">nothing, always on</td><td data-l="Added"><code>utilization-detector</code> as a filter in every profile. It drops pods whose metrics are older than 200 ms, whose queue is 5 or more, or whose KV cache is 80% or more full. If that would drop every pod, it keeps them all.</td></tr>
+</tbody></table>
+<p class="note" style="margin-top:10px">Check a config before you deploy with <code>--validate-config</code>. <code>--watch-config-file</code> reloads only the scheduling profiles without a restart. Source: <code>docs/architecture/router/configuration.md</code> in llm-d/llm-d.</p>
+</div></section>
+
+<section class="band" id="workloads" style="background:var(--card)"><div class="wrap">
+<h2>Which plugins for which workload</h2>
+<p>Plugins are the building blocks inside the EPP. They come in a fixed order: <b>producers</b> gather data, <b>filters</b> remove pods, <b>scorers</b> rate the rest from 0 to 1, and a <b>picker</b> chooses. Pick a workload to see the set llm-d ships for it. Every set below is copied from a real guide or preset.</p>
+<div class="wl" id="wl" role="radiogroup" aria-label="Workload"></div>
+<div class="panel" style="margin-top:16px" id="wld" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="ranker"><div class="wrap">
+<h2>Plugin ranker</h2>
+<p>Here is the scoring step you can touch. Four pods, one incoming request. Each scorer gives every pod a number from 0 to 1, the EPP multiplies by the scorer's weight and adds them up, and the picker takes the highest total. Move the sliders and watch the ranking change.</p>
+<div class="mode">
+<div class="seg" role="radiogroup" aria-label="Scoring setup" id="rkmode">
+<button type="button" role="radio" aria-checked="true" data-m="def">Default chart profile</button>
+<button type="button" role="radio" aria-checked="false" data-m="aff">Optimized baseline</button>
+<button type="button" role="radio" aria-checked="false" data-m="dec">P/D decode profile</button>
+</div>
+</div>
+<div class="presets" id="rkpre" role="radiogroup" aria-label="Scenario"></div>
+<div class="rk">
+<div><div class="pods" id="rkpods"></div></div>
+<div class="panel">
+<h3 id="rkt">Ranking</h3>
+<div class="weights" id="rkw"></div>
+<div class="bars" id="rkbars"></div>
+<div class="legend" id="rkleg"></div>
+<div class="verdict" id="rkv" aria-live="polite"></div>
+<div class="math" id="rkm"></div>
+</div>
+</div>
+<p class="note" style="margin-top:14px">Formulas from the plugin READMEs in llm-d/llm-d-router v1.1.0. Queue: (max queue minus this pod's queue) divided by (max minus min) across pods, 1.0 if all equal. KV cache: 1 minus usage. Prefix cache: share of the prompt already cached on that pod. Token load: 1 minus in-flight tokens over 4,194,304. Active requests: 1.0 when idle, else (max minus this pod's count) over max. Real prefix matching is done in 64 token blocks; here you set the share directly.</p>
+</div></section>
+
+<section class="band" id="flow" style="background:var(--card)"><div class="wrap">
+<h2>Flow control</h2>
+<p>Scoring answers "which pod". Flow control answers "should this request go out now, or wait". It is off by default. When you turn it on, it sits inside the EPP, <b>after</b> the request is parsed and <b>before</b> the scheduler filters, scores and picks. If every pod is busy, the request waits in a queue in the EPP instead of piling up in a vLLM queue, so the pod choice is made late, when a pod is actually free.</p>
+<div class="stage"><div class="scroll"><svg id="fcsvg" viewBox="0 0 1000 250" role="img" aria-label="Where flow control sits: proxy, then EPP parse, then flow control, then scheduler, then pod"></svg></div></div>
+
+<h3 style="margin-top:28px">Three decisions, in order</h3>
+<div class="lvl">
+<div><b>1</b><h3>Priority band</h3><p>Higher priority always goes first. Priority comes from the <code>InferenceObjective</code> named in the <code>x-llm-d-inference-objective</code> header. No header means priority 0.</p></div>
+<div><b>2</b><h3>Fairness</h3><p>Inside one band, which tenant goes next. Tenant comes from <code>x-llm-d-inference-fairness-id</code>. Default <code>global-strict</code>; also <code>round-robin</code>, weighted fair share and program-aware.</p></div>
+<div><b>3</b><h3>Ordering</h3><p>Inside one tenant's queue, which request goes next. Default <code>fcfs</code> (first come, first served); also <code>edf</code> and <code>slo-deadline</code> using <code>x-llm-d-slo-ttft-ms</code>.</p></div>
+</div>
+
+<h3 style="margin-top:28px">Watch it under load</h3>
+<p>Three bands from the llm-d flow-control guide: premium (100), standard (0) and best effort (minus 10). The gate opens only while the saturation detector says the pool has room.</p>
+<div class="ctl2">
+<div><label for="fcarr">New requests per second <output id="fcarro">8</output></label><input type="range" id="fcarr" min="1" max="20" value="8"></div>
+<div><label for="fccap">Pool capacity (concurrent) <output id="fccapo">10</output></label><input type="range" id="fccap" min="4" max="24" value="10"></div>
+<div><label for="fcttl">Request TTL in queue <output id="fcttlo">6 s</output></label><input type="range" id="fcttl" min="2" max="20" value="6"></div>
+</div>
+<div class="sbar"><button class="btn p" id="fcplay" type="button">Pause</button><label class="tg"><input type="checkbox" id="fcon" checked> Flow control on</label><span class="note">Time is sped up. Each dot is one request.</span></div>
+<div class="stage"><div class="scroll"><svg id="qsvg" viewBox="0 0 900 300" role="img" aria-label="Queues for three priority bands feeding a gate into the pool"></svg></div></div>
+<div class="cnt" id="fccnt"></div>
+<p class="note" id="fcexp" style="margin-top:8px"></p>
+
+<h3 style="margin-top:28px">How to turn it on and configure it</h3>
+<div class="mode"><div class="seg" role="radiogroup" aria-label="Where" id="fcsrc">
+<button type="button" role="radio" aria-checked="true" data-m="up">Upstream Helm values</button>
+<button type="button" role="radio" aria-checked="false" data-m="obj">InferenceObjectives</button>
+<button type="button" role="radio" aria-checked="false" data-m="odh">Open Data Hub</button>
+</div></div>
+<div id="fccfg"></div>
+
+<div class="two">
+<div>
+<h3 style="margin-top:20px">Defaults worth knowing</h3>
+<table class="diff stack mini"><thead><tr><th>Setting</th><th>Default</th></tr></thead><tbody>
+<tr><td data-l="Setting"><code>maxBytes</code>, <code>maxRequests</code> (whole pool)</td><td data-l="Default">0, which means no limit</td></tr>
+<tr><td data-l="Setting"><code>defaultRequestTTL</code></td><td data-l="Default">60s</td></tr>
+<tr><td data-l="Setting">a band you did not list</td><td data-l="Default">maxBytes 1G, maxRequests 5000</td></tr>
+<tr><td data-l="Setting">saturation detector</td><td data-l="Default"><code>utilization-detector</code>: per pod max(queue / 5, KV / 0.8), averaged over the pool</td></tr>
+<tr><td data-l="Setting"><code>concurrency-detector</code></td><td data-l="Default">in-flight / capacity, <code>maxConcurrency</code> 100 per pod, mode requests, tokens or hybrid</td></tr>
+<tr><td data-l="Setting"><code>enableEviction</code></td><td data-l="Default">false. When true, running negative-priority requests can be cut to make room</td></tr>
+</tbody></table>
+</div>
+<div>
+<h3 style="margin-top:20px">When a request does not make it</h3>
+<table class="diff stack mini"><thead><tr><th>Why</th><th>Status</th><th>x-llm-d-request-dropped-reason</th></tr></thead><tbody>
+<tr><td data-l="Why">Queue full</td><td data-l="Status">429</td><td data-l="Reason"><code>rejected-saturated</code></td></tr>
+<tr><td data-l="Why">Waited past TTL</td><td data-l="Status">429</td><td data-l="Reason"><code>rejected-ttl-expired</code></td></tr>
+<tr><td data-l="Why">No pods in pool</td><td data-l="Status">503</td><td data-l="Reason"><code>rejected-no-endpoints</code></td></tr>
+<tr><td data-l="Why">Client went away</td><td data-l="Status">503</td><td data-l="Reason"><code>rejected-context-cancelled</code></td></tr>
+<tr><td data-l="Why">EPP shutting down</td><td data-l="Status">503</td><td data-l="Reason"><code>rejected-shutting-down</code></td></tr>
+<tr><td data-l="Why">Evicted (eviction on)</td><td data-l="Status">429</td><td data-l="Reason"><code>evicted</code></td></tr>
+</tbody></table>
+</div>
+</div>
+<p class="note" style="margin-top:12px">With flow control off, requests with negative priority still get a 429 when the pool is saturated; everything else goes straight to the scheduler. Queues live in EPP memory and are lost if the EPP restarts. With <code>failureMode: FailOpen</code>, traffic bypasses the EPP when it is down, so flow control does not apply then. Sources: <code>docs/architecture/router/flow-control.md</code> and <code>guides/flow-control</code> in llm-d/llm-d.</p>
+</div></section>
+
+<section class="band" id="updown"><div class="wrap">
+<h2>Upstream and downstream</h2>
+<p>Same router, two ways to run it. Upstream llm-d gives you Helm charts and guides, and you assemble the pieces. Downstream, Open Data Hub (and OpenShift AI) wraps the same images in KServe's <code>LLMInferenceService</code>, and its controller writes the Gateway API objects, the EPP and the sidecar for you.</p>
+<table class="diff stack"><thead><tr><th>Piece</th><th>Upstream llm-d</th><th>Downstream Open Data Hub</th></tr></thead><tbody id="udt"></tbody></table>
+<h3 style="margin-top:28px">Smallest working setup</h3>
+<div class="mode"><div class="seg" role="radiogroup" aria-label="Install path" id="inst">
+<button type="button" role="radio" aria-checked="true" data-m="up">Upstream Helm</button>
+<button type="button" role="radio" aria-checked="false" data-m="odh">Open Data Hub</button>
+</div></div>
+<div id="instb"></div>
+</div></section>
+
+<footer class="band"><div class="wrap">
+<div><b>llm-d Router, explained</b><br><span style="color:#9fc3d0">Researched against llm-d/llm-d-router v1.1.0, llm-d/llm-d guides and opendatahub-io/kserve, December 2026. Animations are illustrations; numbers in YAML are from the projects.</span></div>
+<div><a href="https://github.com/llm-d/llm-d-router">llm-d-router</a> · <a href="https://github.com/llm-d/llm-d">llm-d guides</a> · <a href="https://github.com/kubernetes-sigs/gateway-api-inference-extension">Gateway API Inference Extension</a> · <a href="https://github.com/opendatahub-io/kserve">opendatahub-io/kserve</a> · <a href="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/">Batch Gateway explainer</a></div>
+</div></footer>
+<script>
+{
+const BLOCKS=[
+{name:'Proxy and Gateway',sub:'The front door',layer:'gw',lt:'Gateway API',
+what:'A proxy (Envoy, Istio, agentgateway, Envoy AI Gateway, NGINX Gateway Fabric or GKE) takes the client connection. In Gateway mode it is a <code>Gateway</code> object run by your gateway implementation. In standalone mode there is no Gateway: the router chart runs Envoy right next to the EPP.',
+up:'Deploy a Gateway called <code>llm-d-inference-gateway</code> from <code>guides/recipes/gateway</code> (istio, agentgateway, nginx and others). Or skip it with the standalone chart.',
+dn:'A shared Gateway already exists on the cluster (in the ODH overlay, <code>openshift-ai-inference</code> in <code>openshift-ingress</code>). <code>spec.router.gateway: {}</code> attaches your model to it.',
+yt:'guides/recipes/gateway/istio/gateway.yaml',
+yaml:`apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: llm-d-inference-gateway
+  labels:
+    istio.io/enable-inference-extproc: "true"
+spec:
+  gatewayClassName: "istio"
+  infrastructure:
+    parametersRef:
+      name: llm-d-inference-gateway
+      group: ""
+      kind: ConfigMap`},
+{name:'HTTPRoute',sub:'Which requests go to the pool',layer:'gw',lt:'Gateway API',
+what:'Matches paths and headers on the Gateway and names the backend. The one change from a normal route: the backend is an <code>InferencePool</code>, not a Service.',
+up:'The <code>llm-d-router-gateway</code> chart creates it when <code>httpRoute.create: true</code> (default false), or you write your own.',
+dn:'Generated from <code>spec.router.route: {}</code>. Paths look like <code>/&lt;namespace&gt;/&lt;name&gt;/v1/chat/completions</code> and are rewritten to <code>/v1/chat/completions</code>. A catch-all rule sends other paths such as <code>/v1/models</code> straight to the workload Service.',
+yt:'llm-d-router-gateway chart, templates/httproute.yaml (rendered)',
+yaml:`apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: my-model
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: llm-d-inference-gateway
+  rules:
+  - backendRefs:
+    - group: inference.networking.k8s.io
+      kind: InferencePool     # not a Service
+      name: my-model
+    matches:               # one entry per OpenAI path
+    - path:
+        type: PathPrefix
+        value: /v1/chat/completions
+    - path:
+        type: PathPrefix
+        value: /v1/responses
+    timeouts:
+      request: 300s`},
+{name:'InferencePool',sub:'A Service that knows its picker',layer:'gw',lt:'Inference Extension',
+what:'Selects the model server pods by label, like a Service, and names the Endpoint Picker that chooses among them. <code>inference.networking.k8s.io/v1</code>.',
+up:'Created by the router Helm chart (<code>inferencePool.create</code>), with the selector from <code>router.modelServers.matchLabels</code>.',
+dn:'Created as <code>&lt;name&gt;-inference-pool</code>, selecting <code>app.kubernetes.io/name=&lt;name&gt;</code> and <code>kserve.io/component: workload</code>, port 8000, picker <code>&lt;name&gt;-epp-service:9002</code>, <code>failureMode: FailOpen</code>.',
+yt:'InferencePool',
+yaml:`apiVersion: inference.networking.k8s.io/v1
+kind: InferencePool
+metadata:
+  name: my-model
+spec:
+  selector:
+    matchLabels:
+      llm-d.ai/guide: optimized-baseline
+  targetPorts:
+  - number: 8000
+  endpointPickerRef:
+    name: my-model-epp
+    port:
+      number: 9002
+    failureMode: FailOpen`},
+{name:'Endpoint Picker (EPP)',sub:'The brain',layer:'pk',lt:'llm-d Router',
+what:'A Deployment and Service that the proxy calls over Envoy ext-proc (gRPC, port 9002) for every request. It parses the request, applies flow control, runs the filters, scorers and picker, and answers with the chosen pod. It also sees the response stream, so it knows when a request ends. One EPP serves one pool (<code>--pool-name</code>).',
+up:'Helm chart <code>llm-d-router-standalone</code> or <code>llm-d-router-gateway</code> from <code>oci://ghcr.io/llm-d/charts</code>. Image <code>ghcr.io/llm-d/llm-d-router-endpoint-picker</code>. Default 1 replica, 4 CPU and 8Gi requested.',
+dn:'Generated from <code>spec.router.scheduler: {}</code> as <code>&lt;name&gt;-epp</code>, image <code>llm-d-router-endpoint-picker:v1.1.0</code>, ports 9002 (ext-proc), 9003 (health), 9090 (metrics).',
+yt:'EPP container (ODH config-llm-scheduler, trimmed)',
+yaml:`containers:
+- name: main
+  image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0
+  args:
+  - --pool-name
+  - my-model-inference-pool
+  - --grpc-port
+  - "9002"
+  - --grpc-health-port
+  - "9003"
+  - --config-text
+  - <EndpointPickerConfig YAML>
+  ports:
+  - containerPort: 9002   # ext-proc from the proxy
+  - containerPort: 9003   # gRPC health
+  - containerPort: 9090   # Prometheus metrics`},
+{name:'EndpointPickerConfig',sub:'The plugin list',layer:'pk',lt:'llm-d Router',
+what:'The config file the EPP reads at startup. It lists plugins, groups them into scheduling profiles with weights, and turns on feature gates such as flow control. Not a Kubernetes object.',
+up:'Helm values <code>router.epp.pluginsConfigFile</code> and <code>router.epp.pluginsCustomConfig</code>. Each guide ships its own under <code>guides/*/router/</code>.',
+dn:'Presets <code>kserve-config-llm-scheduler-eppconfig-default</code>, <code>-default-pd</code> and <code>-modality</code>, picked by the controller. Override with <code>spec.router.scheduler.config.inline</code> or <code>.ref</code>.',
+yt:'Chart default, default-plugins.yaml',
+yaml:`apiVersion: llm-d.ai/v1
+kind: EndpointPickerConfig
+plugins:
+- type: queue-scorer
+- type: kv-cache-utilization-scorer
+- type: prefix-cache-scorer
+schedulingProfiles:
+- name: default
+  plugins:
+  - pluginRef: queue-scorer
+    weight: 2
+  - pluginRef: kv-cache-utilization-scorer
+    weight: 2
+  - pluginRef: prefix-cache-scorer
+    weight: 3`},
+{name:'InferenceObjective',sub:'Priority for a kind of traffic',layer:'pk',lt:'llm-d Router',
+what:'Gives a name a priority. A client sends <code>x-llm-d-inference-objective: premium-traffic</code> and flow control serves it in the priority 100 band. Negative priority means sheddable: dropped first when the pool is full. <code>llm-d.ai/v1</code>.',
+up:'You create them, one per class of traffic (see <code>guides/flow-control/objectives.yaml</code>).',
+dn:'Not generated. You can still create them next to an LLMInferenceService, pointing at its pool.',
+yt:'guides/flow-control/objectives.yaml',
+yaml:`apiVersion: llm-d.ai/v1
+kind: InferenceObjective
+metadata:
+  name: premium-traffic
+spec:
+  priority: 100
+  poolRefs:
+  - name: flow-control
+---
+apiVersion: llm-d.ai/v1
+kind: InferenceObjective
+metadata:
+  name: best-effort-traffic
+spec:
+  priority: -10
+  poolRefs:
+  - name: flow-control`},
+{name:'InferenceModelRewrite',sub:'Rename or split by model',layer:'pk',lt:'llm-d Router',
+what:'Rewrites the <code>model</code> field before scheduling. Use it to send a public model name to an internal one, or to split traffic by weight for a canary or an A/B test. <code>llm-d.ai/v1alpha2</code>.',
+up:'You create it, pointing at the pool with <code>poolRef</code>.',
+dn:'Not generated by the controller. Same object works next to an LLMInferenceService pool.',
+yt:'InferenceModelRewrite',
+yaml:`apiVersion: llm-d.ai/v1alpha2
+kind: InferenceModelRewrite
+metadata:
+  name: canary
+spec:
+  poolRef:
+    name: my-model
+  rules:
+  - matches:
+    - model:
+        value: chat-model
+    targets:
+    - modelRewrite: qwen3-32b-v1
+      weight: 90
+    - modelRewrite: qwen3-32b-v2
+      weight: 10`},
+{name:'Model server pods',sub:'vLLM, plus a sidecar for P/D',layer:'ms',lt:'Model server',
+what:'The vLLM (or SGLang) pods the pool selects. The EPP scrapes their metrics every 50 ms (queue depth, KV cache use) and, for precise routing, listens to their KV cache events. In prefill/decode split, decode pods also run the routing sidecar.',
+up:'From the guide manifests (<code>guides/*/modelserver/</code>), labelled so the pool selector matches. P/D pods carry <code>llm-d.ai/role: prefill</code> or <code>decode</code>.',
+dn:'Generated from <code>spec.template</code> (and <code>spec.prefill</code> for P/D). The decode template adds the routing sidecar.',
+yt:'Pod labels the filters read',
+yaml:`metadata:
+  labels:
+    llm-d.ai/guide: pd-disaggregation   # matched by the pool
+    llm-d.ai/role: decode               # read by decode-filter
+spec:
+  containers:
+  - name: vllm
+    ports:
+    - containerPort: 8200   # 8000 belongs to the sidecar`}
+];
+
+const JSTEPS=[
+{t:'Client sends a request',at:'client',hl:['client'],line:null,
+p:'The client calls the Gateway address with an OpenAI style request, for example <code>POST /v1/chat/completions</code> with <code>"model": "qwen3-32b"</code>. It can add <code>x-llm-d-inference-objective</code> to say which class of traffic it is.'},
+{t:'Proxy matches the route',at:'proxy',hl:['proxy'],line:'c-p',
+p:'The proxy matches the <code>HTTPRoute</code>. Its backend is an <code>InferencePool</code>, so the proxy does not pick a pod. It holds the request and opens an ext-proc gRPC stream to the EPP named in <code>endpointPickerRef</code> (port 9002), streaming headers and body to it.'},
+{t:'EPP parses the request',at:'parse',hl:['parse'],line:'p-e',
+p:'A parser reads the body: <code>openai-parser</code> for <code>/v1/chat/completions</code>, with Anthropic and vLLM HTTP parsers also on by default. The EPP reads the model and prompt, applies any <code>InferenceModelRewrite</code>, looks up the <code>InferenceObjective</code> for priority, and strips body fields only the router may set.'},
+{t:'Flow control queues it',at:'fc',hl:['fc'],line:null,fc:true,
+p:'With flow control on, the request joins a queue keyed by its priority and fairness id. It leaves the queue only when the saturation detector says the pool has room, highest band first. If it waits past its TTL (60 s by default) it gets a 429.',
+off:'Flow control is off, so this step is skipped. Only requests with negative priority are checked: if the pool is saturated they get a 429 here.'},
+{t:'Gather data about every pod',at:'prod',hl:['prod'],line:null,
+p:'Data producers run for this request: estimate how much of the prompt each pod has in its KV cache, and how many tokens each pod is already working on. Queue depth and KV cache use come from metrics scraped every 50 ms.'},
+{t:'Choose the profile',at:'prof',hl:['prof'],line:null,
+p:'The profile handler decides which scheduling profiles run. Normally there is one, called <code>default</code>.',
+pd:'With P/D split, <code>disagg-profile-handler</code> runs the <code>decode</code> profile, then asks a decider whether this request also needs a separate prefill pod. <code>always-disagg-pd-decider</code> says yes every time; <code>prefix-based-pd-decider</code> says yes only when enough of the prompt is not cached.'},
+{t:'Filter out pods',at:'filt',hl:['filt'],line:null,
+p:'Filters remove pods that should not get this request: <code>utilization-detector</code> drops overloaded or stale pods, and a guide may add <code>prefix-cache-affinity-filter</code> to keep only pods that hold the prompt.',
+pd:'Role filters keep the right tier: <code>decode-filter</code> keeps decode pods for the decode profile, <code>prefill-filter</code> keeps prefill pods for the prefill profile.'},
+{t:'Score and rank',at:'score',hl:['score'],line:null,
+p:'Each scorer rates every remaining pod from 0 to 1. The EPP multiplies by weight and adds up. With the default chart: prefix cache x3, queue x2, KV cache x2. Try it in the ranker below.'},
+{t:'Pick and answer the proxy',at:'pick',hl:['pick','podB'],line:'e-p',
+p:'<code>max-score-picker</code> takes the top total (ties go round robin). The EPP answers the proxy with the address in <code>x-gateway-destination-endpoint</code>.',
+pd:'The EPP returns the decode pod as the destination and adds the prefill pod in <code>x-llm-d-prefiller-host-port</code>.'},
+{t:'Proxy sends it to the pod',at:'podB',hl:['podB'],line:'p-b',
+p:'The proxy forwards the request to the chosen pod on port 8000, and vLLM generates the answer.',
+pd:'The request lands on the decode pod\'s routing sidecar (port 8000). It sees the prefill header, sends the prompt to the prefill pod first, then sends the request to its own vLLM, which pulls the KV cache over NIXL and generates.'},
+{t:'Response streams back',at:'client',hl:['client'],line:'b-c',
+p:'Tokens stream back through the proxy to the client. The EPP watches the response too, so it can count tokens and release the pod\'s in-flight load the moment the request ends.'}
+];
+
+const WL=[
+{id:'def',n:'General chat',s:'Chart default, no guide',
+use:'A safe start for mixed chat traffic before you have measured anything. Three cheap signals, added up.',
+cols:{Producers:['approx-prefix-cache-producer (auto)'],Filters:['utilization-detector (auto)'],Scorers:[['prefix-cache-scorer',3],['queue-scorer',2],['kv-cache-utilization-scorer',2]],Picker:['max-score-picker (auto)'],Handler:['single-profile-handler (auto)']},
+src:'llm-d-router: config/charts/routerlib/templates/_config.yaml (default-plugins.yaml)',
+y:`plugins:
+- type: queue-scorer
+- type: kv-cache-utilization-scorer
+- type: prefix-cache-scorer
+schedulingProfiles:
+- name: default
+  plugins:
+  - pluginRef: queue-scorer
+    weight: 2
+  - pluginRef: kv-cache-utilization-scorer
+    weight: 2
+  - pluginRef: prefix-cache-scorer
+    weight: 3`},
+{id:'base',n:'Shared prompts',s:'Optimized baseline, also the ODH default',
+use:'Many requests repeat long system prompts or chat history: multi-turn chat, agents, RAG. The filter keeps only pods that already hold most of the prompt (score 0.80 or more), then the least loaded of those wins. It breaks away from a sticky pod when that pod\'s estimated time to first token would be too long. Tune <code>peakPrefillThroughput</code> (default 15928 tokens per second, measured for Qwen3-32B on two H100s) to your hardware.',
+cols:{Producers:['approx-prefix-cache-producer','inflight-load-producer'],Filters:['prefix-cache-affinity-filter','utilization-detector (auto)'],Scorers:[['token-load-scorer',1]],Picker:['max-score-picker (auto)'],Handler:['single-profile-handler (auto)']},
+src:'llm-d: guides/optimized-baseline/router/optimized-baseline.values.yaml. ODH: kserve-config-llm-scheduler-eppconfig-default',
+y:`plugins:
+- type: approx-prefix-cache-producer
+- type: inflight-load-producer
+- type: prefix-cache-affinity-filter
+- type: token-load-scorer
+schedulingProfiles:
+- name: default
+  plugins:
+  - pluginRef: prefix-cache-affinity-filter
+  - pluginRef: token-load-scorer`},
+{id:'precise',n:'Precise prefix cache',s:'Exact KV cache view',
+use:'When guessing is not good enough. The EPP tokenizes each prompt (through a tokenizer service) and subscribes to vLLM KV cache events over ZMQ (port 5556), so it knows which 64 token blocks each pod really holds. Worth it for long shared prefixes on busy pools.',
+cols:{Producers:['token-producer','precise-prefix-cache-producer','inflight-load-producer'],Filters:['prefix-cache-affinity-filter','utilization-detector (auto)'],Scorers:[['token-load-scorer',1]],Picker:['max-score-picker (auto)'],Handler:['data source: endpoint-notification-source']},
+src:'llm-d: guides/precise-prefix-cache-routing/router/',
+y:`plugins:
+- type: token-producer
+  parameters:
+    modelName: Qwen/Qwen3-32B
+    vllm:
+      url: "http://precise-prefix-cache-routing-tokenizer:8000"
+- type: endpoint-notification-source
+- type: precise-prefix-cache-producer
+  parameters:
+    tokenProcessorConfig:
+      blockSizeTokens: 64
+      hashAlgorithm: xxh64
+    speculativeIndexing: true
+    kvEventsConfig:
+      engineType: "vllm"
+      topicFilter: "kv@"
+      discoverPods: true
+      podDiscoveryConfig:
+        socketPort: 5556
+- type: inflight-load-producer
+  parameters:
+    prefixMatchInfoProducerName: precise-prefix-cache-producer
+- type: prefix-cache-affinity-filter
+- type: token-load-scorer
+# trimmed: schedulingProfiles and dataLayer`},
+{id:'pd',n:'Prefill/decode split',s:'Two pod tiers',
+use:'Large models with long prompts and long answers, where prefill (compute heavy) and decode (memory heavy) run better on separate pods. Two profiles run per request. Decode pods need the routing sidecar, which fetches the prefill and pulls the KV cache over NIXL.',
+cols:{Producers:['approx-prefix-cache-producer','inflight-load-producer'],Filters:['prefill profile: prefill-filter, prefix-cache-affinity-filter','decode profile: decode-filter'],Scorers:[['prefill: token-load-scorer',1],['decode: active-request-scorer',1]],Picker:['max-score-picker'],Handler:['disagg-profile-handler','always-disagg-pd-decider']},
+src:'llm-d: guides/pd-disaggregation/router/pd-disaggregation.values.yaml. ODH: kserve-config-llm-scheduler-eppconfig-default-pd (same plugins)',
+y:`plugins:
+- type: always-disagg-pd-decider
+- type: disagg-profile-handler
+  parameters:
+    deciders:
+      prefill: always-disagg-pd-decider
+- type: prefill-filter
+- type: decode-filter
+- type: approx-prefix-cache-producer
+  parameters:
+    maxPrefixTokensToMatch: 131072
+- type: inflight-load-producer
+- type: prefix-cache-affinity-filter
+  parameters:
+    peakPrefillThroughput: 33821
+- type: token-load-scorer
+- type: active-request-scorer
+- type: max-score-picker
+schedulingProfiles:
+- name: prefill
+  plugins:
+  - pluginRef: prefill-filter
+  - pluginRef: prefix-cache-affinity-filter
+  - pluginRef: token-load-scorer
+  - pluginRef: max-score-picker
+- name: decode
+  plugins:
+  - pluginRef: decode-filter
+  - pluginRef: active-request-scorer
+  - pluginRef: max-score-picker`},
+{id:'wide',n:'Wide expert parallel',s:'Big MoE models',
+use:'Very large mixture-of-experts models served across many GPUs, with 8 data parallel ranks per pod (ports 8000 to 8007). P/D split plus a screener that keeps a rollout from sending traffic to a half-ready prefill or decode set. Needs <code>--allow-experimental-plugins</code>.',
+cols:{Producers:['(auto)'],Filters:['screener: disaggregatedset-rollout-screener','prefill-filter / decode-filter'],Scorers:[['prefill: prefix-cache-scorer',3],['prefill: queue-scorer',2],['prefill: active-request-scorer',2],['decode: active-request-scorer',1]],Picker:['max-score-picker (auto)'],Handler:['disagg-profile-handler','always-disagg-pd-decider']},
+src:'llm-d: guides/wide-ep/router/wide-ep.values.yaml',
+y:`plugins:
+- type: disaggregatedset-rollout-screener
+- type: always-disagg-pd-decider
+- type: disagg-profile-handler
+- type: prefill-filter
+- type: decode-filter
+- type: prefix-cache-scorer
+- type: queue-scorer
+- type: active-request-scorer
+schedulingProfiles:
+- name: prefill
+  plugins:
+  - pluginRef: prefill-filter
+  - pluginRef: prefix-cache-scorer
+    weight: 3
+  - pluginRef: queue-scorer
+    weight: 2
+  - pluginRef: active-request-scorer
+    weight: 2
+- name: decode
+  plugins:
+  - pluginRef: decode-filter
+  - pluginRef: active-request-scorer
+# trimmed: plugin parameters`},
+{id:'lat',n:'Latency targets',s:'Predicted latency',
+use:'You have time to first token or per-token targets. A model trained online predicts each pod\'s latency for this request; the picker draws at random weighted by score so load spreads instead of piling on one pod. Helm <code>router.latencyPredictor.enabled: true</code> adds the predictor sidecars to the EPP pod.',
+cols:{Producers:['approx-prefix-cache-producer','predicted-latency-producer'],Filters:['loose-affinity-filter (prefix-cache-affinity-filter, 0.8)'],Scorers:[['latency-scorer',1]],Picker:['weighted-random-picker'],Handler:['single-profile-handler (auto)']},
+src:'llm-d: guides/predicted-latency-routing/router/predicted-latency.values.yaml',
+y:`plugins:
+- type: approx-prefix-cache-producer
+  parameters:
+    maxPrefixTokensToMatch: 262144
+- type: predicted-latency-producer
+- type: prefix-cache-affinity-filter
+  name: loose-affinity-filter
+  parameters:
+    affinityThreshold: 0.8
+    ttftSource: latencyPredictor
+    maxTTFTPenaltyMs: 5000
+- type: latency-scorer
+- type: weighted-random-picker
+schedulingProfiles:
+- name: default
+  plugins:
+  - pluginRef: loose-affinity-filter
+  - pluginRef: latency-scorer
+  - pluginRef: weighted-random-picker`},
+{id:'fc',n:'Tenants and priorities',s:'Flow control',
+use:'Several teams or traffic classes share one pool. Premium requests go first, each tenant gets a fair turn inside its band, and best effort waits or is dropped when the GPUs are full. See the flow control section below.',
+cols:{Producers:['(auto)'],Filters:['utilization-detector (auto)'],Scorers:[['prefix-cache-scorer',3],['queue-scorer',2],['kv-cache-utilization-scorer',2]],Picker:['max-score-picker (auto)'],Handler:['flow control: round-robin-fairness-policy, fcfs-ordering-policy, concurrency-detector']},
+src:'llm-d: guides/flow-control/router/flow-control.values.yaml',
+y:`featureGates:
+- flowControl
+plugins:
+- type: queue-scorer
+- type: kv-cache-utilization-scorer
+- type: prefix-cache-scorer
+- type: round-robin-fairness-policy
+- type: fcfs-ordering-policy
+- type: concurrency-detector
+  parameters:
+    maxConcurrency: 132
+    concurrencyMode: requests
+# trimmed: profile as in General chat, flowControl block below`},
+{id:'agent',n:'Agent sessions',s:'Turn priority, experimental',
+use:'Agent programs that call the model many turns in a row. In the batch band, sessions that are already deep go first, because their prefix is still in the KV cache and finishing them frees the slot sooner. Beta; read the guide\'s tuning notes first.',
+cols:{Producers:['(auto)'],Filters:['utilization-detector (auto)'],Scorers:[['prefix-cache-scorer',3],['queue-scorer',2],['kv-cache-utilization-scorer',2]],Picker:['max-score-picker (auto)'],Handler:['flow control: program-aware-fairness (turn-priority), agent-identity, concurrency-detector 32, eviction on']},
+src:'llm-d: guides/turn-priority-fairness/router/turn-priority-fairness.values.yaml',
+y:`featureGates:
+- flowControl
+plugins:
+- type: program-aware-fairness
+  parameters:
+    strategy: turn-priority
+- type: agent-identity
+- type: concurrency-detector
+  parameters:
+    maxConcurrency: 32
+# + the three scorers, weights 2, 2, 3
+flowControl:
+  enableEviction: true
+  saturationDetector:
+    pluginRef: concurrency-detector
+  priorityBands:
+  - priority: -1
+    defaultRequestTTL: "9000s"
+    fairnessPolicyRef: program-aware-fairness
+  - priority: 0`},
+{id:'agn',n:'Unknown payloads',s:'Payload agnostic',
+use:'The body is not an API the EPP can read, so prompt-based plugins cannot work. Spread by active requests and keep a session on the same pod. Select with <code>router.epp.pluginsConfigFile: payload-agnostic.yaml</code>.',
+cols:{Producers:['(none)'],Filters:['utilization-detector (auto)'],Scorers:[['active-request-scorer',1],['session-affinity-scorer',1]],Picker:['max-score-picker (auto)'],Handler:['parser: passthrough-parser']},
+src:'llm-d-router: config/charts/routerlib/templates/_config.yaml (payload-agnostic.yaml)',
+y:`plugins:
+- type: passthrough-parser
+- type: active-request-scorer
+- type: session-affinity-scorer
+requestHandler:
+  parsers:
+  - pluginRef: passthrough-parser
+schedulingProfiles:
+- name: default
+  plugins:
+  - pluginRef: active-request-scorer
+    weight: 1
+  - pluginRef: session-affinity-scorer
+    weight: 1`},
+{id:'mod',n:'Audio, images, omni',s:'ODH modality preset',
+use:'Open Data Hub uses this preset for its omni runtime (text to speech, images). Prompt caching does not help there, so it simply sends work to the pod with the fewest active requests.',
+cols:{Producers:['(none)'],Filters:['utilization-detector (auto)'],Scorers:[['active-request-scorer',1]],Picker:['max-score-picker'],Handler:['single-profile-handler (auto)']},
+src:'opendatahub-io/kserve: config/llmisvcconfig/config-llm-scheduler-eppconfig-modality.yaml',
+y:`plugins:
+- type: active-request-scorer
+- type: max-score-picker
+schedulingProfiles:
+- name: default
+  plugins:
+  - pluginRef: active-request-scorer
+  - pluginRef: max-score-picker`},
+{id:'lora',n:'LoRA adapters',s:'ODH adds a scorer',
+use:'When <code>spec.model.lora.adapters</code> is set on an LLMInferenceService, the ODH controller adds <code>lora-affinity-scorer</code> with weight 4 to every profile, so a request for an adapter goes to a pod that already has it loaded.',
+cols:{Producers:['as in the base preset'],Filters:['as in the base preset'],Scorers:[['lora-affinity-scorer (added)',4],['+ base preset scorers','']],Picker:['as in the base preset'],Handler:['added by the ODH controller']},
+src:'opendatahub-io/kserve: pkg/controller/v1alpha2/llmisvc (scheduler config merge)',
+y:`# added by the ODH controller to each profile
+plugins:
+- type: lora-affinity-scorer
+schedulingProfiles:
+- name: default
+  plugins:
+  - pluginRef: lora-affinity-scorer
+    weight: 4
+  # ...the preset's own plugins stay`}
+];
+
+const ANAT=[
+{k:'plugins',d:'Every plugin instance',lines:[3,11],
+p:'A flat list. Each entry has a <code>type</code> (which plugin), an optional <code>name</code> (so you can use one type twice with different settings) and optional <code>parameters</code>. Declaring a plugin does nothing by itself; a profile or another section has to refer to it.'},
+{k:'featureGates',d:'Turn optional parts on',lines:[12,13],
+p:'Switches for parts that are off by default. <code>flowControl</code> is the one you will use most. The same switch exists as the flag <code>--feature-gates=flowControl=true</code>.'},
+{k:'requestHandler',d:'How bodies are parsed',lines:[14,17],
+p:'Which parsers read the request body. Left out, the EPP uses <code>openai-parser</code>, <code>anthropic-parser</code> and <code>vllmhttp-parser</code>, and the first one that claims the request path handles it. Setting <code>parsers</code> replaces that list. Also <code>bodyFieldsSanitizationPolicy</code>: <code>strip</code>, <code>reject</code> or <code>trustCaller</code> for body fields only the router may set.'},
+{k:'flowControl',d:'Queues before scheduling',lines:[18,24],
+p:'Only read when the <code>flowControl</code> gate is on. Pool limits, the default TTL, the saturation detector and the priority bands with their fairness and ordering policies.'},
+{k:'schedulingProfiles',d:'Filter, score, pick',lines:[25,35],
+p:'Each profile is an ordered list of plugin references: filters run first, then scorers with their <code>weight</code> (default 1), then the picker. Only the profiles are hot reloaded by <code>--watch-config-file</code>.'},
+{k:'dataLayer',d:'Where pod data comes from',lines:[36,40],
+p:'Data sources and their extractors. The default is <code>metrics-data-source</code> with <code>core-metrics-extractor</code>, which scrapes each pod\'s Prometheus metrics every 50 ms. Precise prefix routing adds <code>endpoint-notification-source</code> for KV cache events.'}
+];
+const ANATY=`apiVersion: llm-d.ai/v1
+kind: EndpointPickerConfig
+plugins:
+- type: queue-scorer
+- type: kv-cache-utilization-scorer
+- type: prefix-cache-scorer
+- type: concurrency-detector
+  parameters:
+    maxConcurrency: 132
+- type: round-robin-fairness-policy
+- type: fcfs-ordering-policy
+featureGates:
+- flowControl
+requestHandler:
+  bodyFieldsSanitizationPolicy: strip
+  # parsers: leave out to keep the
+  # default OpenAI, Anthropic, vLLM list
+flowControl:
+  defaultRequestTTL: "60s"
+  saturationDetector:
+    pluginRef: concurrency-detector
+  priorityBands:
+  - priority: 100
+  - priority: 0
+schedulingProfiles:
+- name: default
+  plugins:
+  - pluginRef: queue-scorer
+    weight: 2
+  - pluginRef: kv-cache-utilization-scorer
+    weight: 2
+  - pluginRef: prefix-cache-scorer
+    weight: 3
+# filters and picker are added
+# automatically when left out
+dataLayer:
+  sources:
+  - pluginRef: metrics-data-source
+    extractors:
+    - pluginRef: core-metrics-extractor`;
+
+const GW={
+gw:{chain:['Client','Gateway<br><small>istio, agentgateway, nginx, GKE</small>','HTTPRoute','InferencePool','EPP<br><small>ext-proc :9002</small>','pods'],k:3,
+p:'Use this when you already run a Gateway, want one address for many models, or need the gateway\'s own features (TLS, auth, rate limits). The gateway\'s proxy calls the EPP through Envoy\'s ext-proc protocol whenever a route\'s backend is an InferencePool. You install the Gateway first, then the router chart with a provider.',
+t:'Gateway mode install (from guides/optimized-baseline)',
+y:`# 1. a Gateway named llm-d-inference-gateway
+kubectl apply -k guides/recipes/gateway/istio -n $NAMESPACE
+
+# 2. EPP, InferencePool and HTTPRoute
+helm install my-model \\
+  oci://ghcr.io/llm-d/charts/llm-d-router-gateway \\
+  -f guides/recipes/router/base.values.yaml \\
+  -f guides/optimized-baseline/router/optimized-baseline.values.yaml \\
+  --set provider.name=istio \\
+  --set httpRoute.create=true \\
+  --set httpRoute.inferenceGatewayName=llm-d-inference-gateway \\
+  -n $NAMESPACE --version $ROUTER_CHART_VERSION`},
+sa:{chain:['Client','Envoy<br><small>sidecar in EPP pod, :8081</small>','EPP<br><small>same pod, localhost</small>','pods'],k:1,
+p:'No Gateway API objects at all. The chart runs Envoy as a second container in the EPP pod (<code>router.proxy.mode: sidecar</code>, the default), listening on 8081 and calling the EPP over localhost. The chart still creates an InferencePool for discovery. This is the default in every llm-d guide. For more proxy replicas use <code>mode: service</code>, which runs Envoy as its own Deployment; agentgateway can replace Envoy with <code>router.proxy.proxyType: agentgateway</code>.',
+t:'Standalone mode install (from guides/optimized-baseline)',
+y:`helm install my-model \\
+  oci://ghcr.io/llm-d/charts/llm-d-router-standalone \\
+  -f guides/recipes/router/base.values.yaml \\
+  -f guides/optimized-baseline/router/optimized-baseline.values.yaml \\
+  -n $NAMESPACE --version $ROUTER_CHART_VERSION
+
+# values that matter
+router:
+  proxy:
+    enabled: true
+    proxyType: envoy     # or agentgateway
+    mode: sidecar        # or service`},
+odh:{chain:['Client','openshift-ai-inference<br><small>shared Gateway</small>','HTTPRoute<br><small>generated</small>','InferencePool<br><small>generated</small>','EPP<br><small>generated</small>','pods'],k:4,
+p:'You write one <code>LLMInferenceService</code>. Three empty blocks under <code>spec.router</code> tell the KServe controller to make the rest: <code>gateway: {}</code> attaches to the cluster\'s shared Gateway, <code>route: {}</code> writes the HTTPRoute, and <code>scheduler: {}</code> creates the InferencePool and the EPP with the default plugin preset. Leave out <code>scheduler</code> and the route goes to a plain Service with no smart routing.',
+t:'docs/samples/llmisvc/single-node-gpu (opendatahub-io/kserve)',
+y:`apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: qwen2-7b-instruct-single
+spec:
+  model:
+    uri: hf://Qwen/Qwen2.5-7B-Instruct
+    name: Qwen/Qwen2.5-7B-Instruct
+  replicas: 3
+  router:
+    scheduler: { }   # InferencePool + EPP
+    route: { }       # HTTPRoute
+    gateway: { }     # attach to the shared Gateway
+  template:
+    containers:
+    - name: main
+      # resources, probes...`}
+};
+
+const SC={
+pd:{
+title:'Decode pod with the routing sidecar',
+boxes:[{id:'init',x:30,y:70,w:200,h:56,t:'routing sidecar',s:'pd-sidecar :8000',side:true},{id:'main',x:290,y:70,w:200,h:56,t:'vLLM',s:'ODH :8001 · upstream :8200'}],
+links:[['InferencePool targetPort 8000','init'],['localhost','main']],
+steps:[
+['Pod is created','The decode Deployment (ODH: when <code>spec.prefill</code> is set) gets a pod. Labels include <code>llm-d.ai/role: decode</code>.',null],
+['Sidecar starts first','It is listed under <code>initContainers</code> with <code>restartPolicy: Always</code>. That makes it a Kubernetes native sidecar: the kubelet starts it before the main container and does not wait for it to exit.','init'],
+['It takes port 8000','The InferencePool sends every request to port 8000, so all traffic now enters through the sidecar. Readiness checks <code>/health</code> on 8000.','init'],
+['vLLM starts next','The main container starts after the sidecar is running and serves on another port, so the sidecar can sit in front of it.','main'],
+['Requests arrive','If the EPP added <code>x-llm-d-prefiller-host-port</code>, the sidecar first sends the prompt to that prefill pod, then sends the request to local vLLM, which pulls the KV cache over NIXL (<code>--kv-connector=nixlv2</code>). No header means decode only, locally.','both'],
+['Pod stops','Native sidecars stop after the main container, so the sidecar keeps proxying until vLLM is done.','both']],
+y:[['ODH decode template (config-llm-decode-template.yaml, trimmed)',`initContainers:
+- name: llm-d-routing-sidecar
+  image: ghcr.io/llm-d/llm-d-router-disagg-sidecar:v1.1.0
+  restartPolicy: Always        # native sidecar
+  ports:
+  - containerPort: 8000
+  command:
+  - "/app/pd-sidecar"
+  - "--port=8000"
+  - "--model-server-port=8001"
+  - "--kv-connector=nixlv2"
+  - "--enable-ssrf-protection=true"
+  - "--pool-group=inference.networking.k8s.io"
+  # --inference-pool=<name>-inference-pool, TLS flags
+containers:
+- name: main      # vLLM on 8001`],['Upstream guide (pd-disaggregation disaggregatedset.yaml, trimmed)',`initContainers:
+- name: routing-proxy
+  restartPolicy: Always
+  args:
+  - --port=8000
+  - --kv-connector=nixlv2
+  - --secure-serving=false
+  - --enable-ssrf-protection=true
+  - --inference-pool=$(POD_NAMESPACE)/pd-disaggregation
+containers:
+- name: vllm
+  args:
+  - "--port=8200"`]]},
+envoy:{
+title:'EPP pod in standalone mode',
+boxes:[{id:'init',x:30,y:70,w:200,h:56,t:'Envoy proxy',s:'listener :8081',side:true},{id:'main',x:290,y:70,w:200,h:56,t:'EPP',s:'ext-proc :9002'}],
+links:[['client traffic :8081','init'],['ext-proc over localhost','main']],
+steps:[
+['Chart renders one pod','With <code>router.proxy.mode: sidecar</code> (the default) the Helm chart puts Envoy and the EPP in the same pod template. It is an ordinary second container, not an init container.',null],
+['Both containers start','Kubernetes starts the containers together. Envoy\'s ext-proc cluster points at the EPP on localhost, a static address, so no DNS is needed.','both'],
+['Traffic enters Envoy','Clients call the EPP Service, which leads to Envoy\'s listener on 8081. Envoy holds each request and asks the EPP over ext-proc which pod to use.','init'],
+['EPP answers','The EPP replies with the chosen pod, and Envoy forwards the request straight to it.','main'],
+['Scale it out if needed','In sidecar mode Envoy does not fail open by default. With <code>mode: service</code>, Envoy runs as its own Deployment (2 replicas by default) and reaches the EPP through its Service, failing open by default.','both']],
+y:[['Helm values (llm-d-router-standalone)',`router:
+  proxy:
+    enabled: true
+    proxyType: envoy   # or agentgateway
+    # sidecar: proxy runs as a container in the EPP pod (default)
+    # service: proxy runs as its own Deployment and Service
+    mode: sidecar
+    replicas: 2        # only used when mode=service`],['Base recipe (guides/recipes/router/base.values.yaml, trimmed)',`router:
+  epp:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 4
+        memory: 8Gi
+  inferencePool:
+    endpointPickerRef:
+      failureMode: FailOpen`]]}
+};
+
+const FCCFG={
+up:['Helm values (guides/flow-control/router/flow-control.values.yaml)',`router:
+  epp:
+    pluginsConfigFile: "custom-plugins.yaml"
+    pluginsCustomConfig:
+      custom-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        featureGates:
+        - flowControl                   # 1. turn it on
+        plugins:
+        - type: round-robin-fairness-policy
+        - type: fcfs-ordering-policy
+        - type: concurrency-detector    # 2. when is the pool full?
+          parameters:
+            maxConcurrency: 132
+            concurrencyMode: requests
+            headroom: 0.0
+        # + queue, kv-cache and prefix scorers
+        flowControl:
+          maxBytes: "10Gi"              # 3. pool wide limits
+          maxRequests: "1k"
+          defaultRequestTTL: "60s"
+          saturationDetector:
+            pluginRef: concurrency-detector
+          priorityBands:                # 4. one entry per priority
+          - priority: 100
+            maxRequests: "500"
+            fairnessPolicyRef: round-robin-fairness-policy
+            orderingPolicyRef: fcfs-ordering-policy
+          - priority: 0
+            maxRequests: "200"
+            fairnessPolicyRef: round-robin-fairness-policy
+            orderingPolicyRef: fcfs-ordering-policy
+          - priority: -10
+            maxRequests: "50"
+            fairnessPolicyRef: round-robin-fairness-policy
+            orderingPolicyRef: fcfs-ordering-policy`],
+obj:['Map traffic to bands (guides/flow-control/objectives.yaml) and call it',`apiVersion: llm-d.ai/v1
+kind: InferenceObjective
+metadata:
+  name: premium-traffic
+spec:
+  priority: 100
+  poolRefs:
+  - name: flow-control
+---
+# standard-traffic: priority 0
+# best-effort-traffic: priority -10
+
+# a client picks its band and its tenant with headers
+curl $GATEWAY/v1/chat/completions \\
+  -H 'x-llm-d-inference-objective: premium-traffic' \\
+  -H 'x-llm-d-inference-fairness-id: team-a' \\
+  -H 'Content-Type: application/json' \\
+  -d '{"model":"Qwen/Qwen3-32B","messages":[...]}'`],
+odh:['LLMInferenceService with flow control (opendatahub-io/kserve)',`apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: my-model
+spec:
+  router:
+    gateway: { }
+    route: { }
+    scheduler:
+      config:
+        inline:                  # replaces the preset
+          apiVersion: llm-d.ai/v1
+          kind: EndpointPickerConfig
+          featureGates:
+          - flowControl
+          plugins:
+          - type: concurrency-detector
+          # + fairness, ordering and scorer plugins
+          flowControl:
+            saturationDetector:
+              pluginRef: concurrency-detector
+            priorityBands:
+            - priority: 100
+            - priority: 0
+# the controller reports what it saw:
+status:
+  router:
+    scheduler:
+      features:
+        flowControl: Enabled     # Enabled, Disabled or Unknown`]
+};
+
+const UD=[
+['Where the code lives','llm-d/llm-d-router (EPP, sidecar, charts); InferencePool in kubernetes-sigs/gateway-api-inference-extension','opendatahub-io/kserve, LLMInferenceService controller, same llm-d images (v1.1.0)'],
+['What you write','Helm values per guide, Gateway recipe, model server manifests','One LLMInferenceService (serving.kserve.io/v1alpha2)'],
+['Proxy','Gateway mode (your Gateway) or standalone Envoy sidecar, which is the default in guides','The cluster\'s shared Gateway (openshift-ai-inference in openshift-ingress)'],
+['HTTPRoute','Chart, with httpRoute.create: true','Generated from spec.router.route; path /namespace/name/v1/... rewritten to /v1/...'],
+['InferencePool and EPP','Chart; one release per pool','Generated from spec.router.scheduler: name-inference-pool, name-epp, FailOpen'],
+['Default plugins','queue 2, KV cache 2, prefix 3 (chart); guides use the affinity filter and token load','Affinity filter and token load (same as optimized baseline); P/D and modality presets picked for you'],
+['Custom plugins','router.epp.pluginsCustomConfig','spec.router.scheduler.config.inline or config.ref to a ConfigMap'],
+['P/D sidecar','In the guide\'s decode manifest, vLLM on 8200','Added by the decode template when spec.prefill is set, vLLM on 8001'],
+['Flow control','featureGates: [flowControl] in the config','Same, through config.inline; status.router.scheduler.features.flowControl shows it'],
+['LoRA','You add lora-affinity-scorer','Added with weight 4 when spec.model.lora.adapters is set']
+];
+
+const INST={
+up:['Upstream, standalone mode (steps from guides/optimized-baseline)',`# from a clone of github.com/llm-d/llm-d
+source guides/env.sh          # chart URLs, ROUTER_CHART_VERSION
+export NAMESPACE=llm-d MODEL=Qwen/Qwen3-32B
+
+# 1. router: Envoy sidecar + EPP + InferencePool
+helm install optimized-baseline \\
+  oci://ghcr.io/llm-d/charts/llm-d-router-standalone \\
+  -f guides/recipes/router/base.values.yaml \\
+  -f guides/optimized-baseline/router/optimized-baseline.values.yaml \\
+  -n $NAMESPACE --version $ROUTER_CHART_VERSION
+
+# 2. model servers, labelled so the pool selects them
+kubectl apply -n $NAMESPACE \\
+  -k guides/optimized-baseline/modelserver/gpu/vllm/base/
+
+# 3. send a request to the EPP Service (Envoy listens behind it)
+IP=$(kubectl get svc optimized-baseline-epp -n $NAMESPACE \\
+  -o jsonpath='{.spec.clusterIP}')
+curl -X POST "http://$IP/v1/completions" -H 'Content-Type: application/json' \\
+  -d '{"model": "Qwen/Qwen3-32B", "prompt": "How are you today?"}'`],
+odh:['Open Data Hub or OpenShift AI',`# 1. one object; the controller creates route, pool, EPP, pods
+oc apply -n my-project -f - <<'YAML'
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: qwen
+spec:
+  model:
+    uri: hf://Qwen/Qwen2.5-7B-Instruct
+    name: Qwen/Qwen2.5-7B-Instruct
+  replicas: 3
+  router:
+    scheduler: { }
+    route: { }
+    gateway: { }
+  template:
+    containers:
+    - name: main
+      resources:
+        limits:
+          nvidia.com/gpu: "1"
+YAML
+
+# 2. see what it made
+oc get httproute,inferencepool,deploy -n my-project
+
+# 3. call it through the shared Gateway
+curl https://$GATEWAY_HOST/my-project/qwen/v1/chat/completions ...`]
+};
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const NS='http://www.w3.org/2000/svg';
+const reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let codeN=0;
+function code(title,y){const id='code'+(++codeN);return '<div class="codehead"><span>'+title+'</span><button class="copy" type="button" data-copy="'+id+'">Copy</button></div><pre id="'+id+'">'+esc(y)+'</pre>';}
+document.addEventListener('click',e=>{const b=e.target.closest('button.copy[data-copy]');if(!b)return;const pre=$(b.dataset.copy);if(!pre)return;
+ const t=pre.textContent;const done=()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1400);};
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(done,()=>{});});
+function seg(id,fn){const g=$(id);const bs=[...g.querySelectorAll('button')];
+ bs.forEach(b=>b.addEventListener('click',()=>{bs.forEach(x=>x.setAttribute('aria-checked',x===b?'true':'false'));fn(b.dataset.m);}));
+ const on=bs.find(b=>b.getAttribute('aria-checked')==='true')||bs[0];fn(on.dataset.m);}
+/* theme */
+(()=>{const b=$('theme'),r=document.documentElement;const set=t=>{r.dataset.theme=t;b.textContent=t==='dark'?'Light':'Dark';};
+ b.addEventListener('click',()=>set(r.dataset.theme==='dark'?'light':'dark'));set(r.dataset.theme||'dark');})();
+
+/* 1. building blocks */
+(()=>{const box=$('blk'),d=$('blkd');const col={gw:'up',pk:'pk',ms:'dn'};
+ BLOCKS.forEach((b,i)=>{const t=document.createElement('button');t.type='button';t.setAttribute('role','tab');t.id='blk'+i;
+  t.innerHTML='<i>'+(i+1)+'</i>'+b.name+'<small>'+b.sub+'</small><em>'+b.lt+'</em>';
+  t.addEventListener('click',()=>show(i));box.appendChild(t);});
+ function show(i){const b=BLOCKS[i];[...box.children].forEach((x,j)=>x.setAttribute('aria-selected',j===i?'true':'false'));
+  d.setAttribute('aria-labelledby','blk'+i);
+  d.innerHTML='<span class="tag '+col[b.layer]+'">'+b.lt+'</span><span class="tag">block '+(i+1)+' of '+BLOCKS.length+'</span><h3 style="margin-top:8px">'+b.name+'</h3><p>'+b.what+'</p>'+
+  '<div class="two"><div><h4>Upstream llm-d</h4><p>'+b.up+'</p><h4>Downstream Open Data Hub</h4><p>'+b.dn+'</p>'+
+  (i<BLOCKS.length-1?'<button class="btn" type="button" id="blknext" style="margin-top:8px">Next block: '+BLOCKS[i+1].name+'</button>':'<a class="btn p" href="#journey" style="margin-top:8px">Now follow one request</a>')+
+  '</div><div>'+code(b.yt,b.yaml)+'</div></div>';
+  const n=$('blknext');if(n)n.addEventListener('click',()=>{show(i+1);box.children[i+1].focus();});}
+ show(0);})();
+
+/* 2. journey */
+(()=>{const svg=$('scene2');
+ const B={client:[20,150,110,60,'Client','POST /v1/chat/...'],proxy:[175,150,120,60,'Proxy','Gateway or Envoy'],
+  parse:[350,72,128,56,'Parse','model, prompt, priority'],fc:[490,72,128,56,'Flow control','queue until room'],prod:[630,72,128,56,'Producers','prefix match, load'],
+  prof:[350,202,98,56,'Profiles','which to run'],filt:[456,202,98,56,'Filter','drop pods'],score:[562,202,98,56,'Score','weighted sum'],pick:[668,202,98,56,'Pick','top total'],
+  podA:[830,40,136,48,'pod A','vLLM'],podB:[830,110,136,48,'pod B','vLLM'],podC:[830,180,136,48,'pod C','vLLM'],pre:[830,276,136,48,'prefill pod','role: prefill']};
+ const c=k=>[B[k][0]+B[k][2]/2,B[k][1]+B[k][3]/2];
+ let h='<rect class="pan" x="335" y="30" width="445" height="300" rx="14"/><text class="lbl" x="350" y="54">ENDPOINT PICKER (EPP)</text><text class="lbl" x="350" y="284">SCHEDULER: RUNS ONCE PER PROFILE</text>'+
+  '<text class="lbl" x="830" y="28">MODEL SERVERS</text>';
+ const L={'c-p':'M130 180 H175','p-e':'M235 150 V101 H350','e-p':'M350 230 H235 V210','p-b':'M295 165 C500 140 650 140 830 134','b-c':'M830 146 C650 192 500 192 295 195','pd':'M898 158 V276'};
+ Object.entries(L).forEach(([k,d])=>h+='<path class="ln" id="ln-'+k+'" d="'+d+'"/>');
+ h+='<path class="ln" d="M478 100 H490 M618 100 H630 M694 128 V168 H399 V202 M448 230 H456 M554 230 H562 M660 230 H668"/>';
+ Object.entries(B).forEach(([k,b])=>{h+='<g id="g-'+k+'"><rect class="bx" id="b-'+k+'" x="'+b[0]+'" y="'+b[1]+'" width="'+b[2]+'" height="'+b[3]+'" rx="10"/><text class="th" x="'+(b[0]+12)+'" y="'+(b[1]+22)+'">'+b[4]+'</text><text class="ts" x="'+(b[0]+12)+'" y="'+(b[1]+40)+'" id="s-'+k+'">'+b[5]+'</text></g>';});
+ h+='<text class="ts" x="242" y="128">ext-proc :9002</text><circle class="tok" id="tok" r="11" cx="0" cy="0"/>';
+ svg.innerHTML=h;
+ const steps=$('jsteps'),narr=$('jnarr'),fcb=$('jfc'),pdb=$('jpd'),play=$('jplay');let cur=0,timer=null;
+ JSTEPS.forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','tab');b.textContent=(i+1)+'. '+s.t;b.addEventListener('click',()=>{stop();go(i);});steps.appendChild(b);});
+ function go(i){cur=i;const s=JSTEPS[i],fc=fcb.checked,pd=pdb.checked;
+  [...steps.children].forEach((b,j)=>b.setAttribute('aria-selected',j===i?'true':'false'));
+  Object.keys(B).forEach(k=>{const r=$('b-'+k);r.classList.toggle('on',s.hl.includes(k)||(pd&&s.at==='podB'&&k==='pre')||(pd&&s.at==='pick'&&k==='pre'));r.classList.toggle('off',k==='fc'&&!fc);});
+  $('g-pre').style.display=pd?'':'none';$('ln-pd').style.display=pd?'':'none';
+  ['podA','podB','podC'].forEach(k=>$('s-'+k).textContent=pd?'decode + sidecar':'vLLM');
+  Object.keys(L).forEach(k=>$('ln-'+k).classList.toggle('hot',s.line===k||(k==='pd'&&pd&&s.at==='podB')));
+  const p=c(s.at==='fc'&&!fc?'parse':s.at);$('tok').style.transform='translate('+p[0]+'px,'+p[1]+'px)';
+  let txt=s.p;if(s.fc&&!fc)txt=s.off;if(pd&&s.pd)txt=s.pd;
+  narr.innerHTML='<h3>'+(i+1)+'. '+s.t+(s.fc&&!fc?' (skipped)':'')+'</h3><p>'+txt+'</p>';}
+ function stop(){if(timer){clearInterval(timer);timer=null;}play.textContent='Play';}
+ function start(){if(cur>=JSTEPS.length-1)go(0);play.textContent='Pause';timer=setInterval(()=>{if(cur>=JSTEPS.length-1){stop();return;}go(cur+1);},reduce?4000:2600);}
+ play.addEventListener('click',()=>timer?stop():start());
+ $('jnext').addEventListener('click',()=>{stop();go(Math.min(JSTEPS.length-1,cur+1));});
+ $('jprev').addEventListener('click',()=>{stop();go(Math.max(0,cur-1));});
+ fcb.addEventListener('change',()=>go(cur));pdb.addEventListener('change',()=>go(cur));
+ go(0);
+ if(location.hash==='#journey')setTimeout(start,600);
+ window.__journey={go,start,stop,get cur(){return cur;}};})();
+
+/* 3. gateway modes */
+seg('gwmode',m=>{const g=GW[m];
+ $('gwbody').innerHTML='<div class="objs">'+g.chain.map((x,i)=>'<span'+(i===g.k?' class="k"':'')+'>'+x+'</span>').join('<span class="arr">→</span>')+'</div><p>'+g.p+'</p>'+code(g.t,g.y);});
+
+/* 4. sidecars */
+(()=>{const svg=$('podsvg'),tl=$('sctl'),play=$('scplay'),note=$('scnote');let mode='pd',st=-1,timer=null;
+ function draw(){const S=SC[mode];
+  let h='<rect class="pod" x="10" y="40" width="500" height="120" rx="14"/><text x="24" y="62">'+S.title+'</text>';
+  h+='<path d="M10 98 H30" stroke="var(--soft)" stroke-width="1.6"/><path d="M230 98 H290" stroke="var(--soft)" stroke-width="1.6"/>';
+  h+='<text class="ts" x="24" y="26">'+S.links[0][0]+' ↓</text><text class="ts" x="236" y="90">'+(mode==='pd'?'local':'localhost')+'</text>';
+  S.boxes.forEach(b=>{h+='<rect class="c'+(b.side?' side':'')+'" id="cb-'+b.id+'" x="'+b.x+'" y="'+b.y+'" width="'+b.w+'" height="'+b.h+'" rx="10"/><text x="'+(b.x+12)+'" y="'+(b.y+24)+'">'+b.t+'</text><text class="ts" x="'+(b.x+12)+'" y="'+(b.y+42)+'">'+b.s+'</text>';});
+  if(mode==='pd')h+='<path d="M130 126 V250" stroke="var(--pink)" stroke-width="1.6" stroke-dasharray="5 4" fill="none"/><text class="ts" x="140" y="200">1. prompt to the prefill pod</text><rect class="c" x="30" y="250" width="200" height="56" rx="10"/><text x="42" y="274">prefill pod</text><text class="ts" x="42" y="292">from x-llm-d-prefiller-host-port</text><text class="ts" x="290" y="150">2. KV cache pulled over NIXL</text>';
+  else h+='<path d="M130 126 V250" stroke="var(--pink)" stroke-width="1.6" stroke-dasharray="5 4" fill="none"/><text class="ts" x="140" y="200">forwards to the pod the EPP chose</text><rect class="c" x="30" y="250" width="200" height="56" rx="10"/><text x="42" y="274">model server pods</text><text class="ts" x="42" y="292">selected by the InferencePool</text>';
+  svg.innerHTML=h;
+  tl.innerHTML=S.steps.map(s=>'<li><b>'+s[0]+'</b><span>'+s[1]+'</span></li>').join('');
+  $('scyaml').innerHTML='<div class="two">'+S.y.map(y=>'<div>'+code(y[0],y[1])+'</div>').join('')+'</div>';
+  set(S.steps.length-1);}
+ function set(i){st=i;const S=SC[mode];const vis=new Set();let runNow=[];
+  S.steps.forEach((s,j)=>{if(j>i)return;const t=s[2];const ids=t==='both'?['init','main']:t?[t]:[];ids.forEach(x=>vis.add(x));if(j===i)runNow=ids;});
+  ['init','main'].forEach(id=>{const r=$('cb-'+id);r.classList.toggle('hid',!vis.has(id));r.classList.toggle('run',runNow.includes(id)&&i<S.steps.length);});
+  [...tl.children].forEach((li,j)=>li.classList.toggle('hot',j===i));
+  note.textContent=i>=0?'Step '+(i+1)+' of '+S.steps.length:'';}
+ function stop(){if(timer){clearInterval(timer);timer=null;}play.textContent='Start the pod';}
+ play.addEventListener('click',()=>{if(timer){stop();return;}set(0);play.textContent='Pause';timer=setInterval(()=>{if(st>=SC[mode].steps.length-1){stop();return;}set(st+1);},reduce?3500:2200);});
+ seg('scmode',m=>{stop();mode=m;draw();});})();
+
+/* 5. config anatomy */
+(()=>{const bt=$('anatbtn'),d=$('anatd'),pre=$('anatpre');const lines=ANATY.split('\n');
+ ANAT.forEach((a,i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','tab');b.innerHTML=a.k+'<small>'+a.d+'</small>';b.addEventListener('click',()=>show(i));bt.appendChild(b);});
+ function show(i){const a=ANAT[i];[...bt.children].forEach((b,j)=>b.setAttribute('aria-selected',j===i?'true':'false'));
+  d.innerHTML='<h3><code>'+a.k+'</code></h3><p style="margin:0">'+a.p+'</p>';
+  pre.innerHTML=lines.map((l,j)=>{const n=j+1;const inR=n>=a.lines[0]&&n<=a.lines[1];const head=n<=2;return '<span class="'+(inR?'hl':head?'':'dim')+'">'+esc(l)+'</span>';}).join('\n');}
+ show(0);})();
+
+/* 6. workloads */
+(()=>{const g=$('wl'),d=$('wld');
+ WL.forEach((w,i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','radio');b.innerHTML=w.n+'<small>'+w.s+'</small>';b.addEventListener('click',()=>show(i));g.appendChild(b);});
+ function chips(arr){return arr.map(x=>Array.isArray(x)?'<span class="chip">'+esc(x[0])+(x[1]!==''?'<em>×'+x[1]+'</em>':'')+'</span>':'<span class="chip'+(/\(auto\)|\(none\)/.test(x)?' no':'')+'">'+esc(x)+'</span>').join('');}
+ function show(i){const w=WL[i];[...g.children].forEach((b,j)=>b.setAttribute('aria-checked',j===i?'true':'false'));
+  d.innerHTML='<h3>'+w.n+'</h3><p>'+w.use+'</p><div class="pipe2">'+['Producers','Filters','Scorers','Picker','Handler'].map(k=>'<div><b>'+(k==='Handler'?'Profiles and extras':k)+'</b>'+chips(w.cols[k])+'</div>').join('')+'</div>'+
+  '<p class="note" style="margin-top:10px">Faded chips are added by the EPP when you leave them out. Source: '+esc(w.src)+'</p>'+code('EndpointPickerConfig for '+w.n.toLowerCase(),w.y);}
+ show(0);})();
+
+/* 7. plugin ranker */
+(()=>{const NAMES=['A','B','C','D'];
+ const SCN=[
+ {n:'Repeat chat',s:'long system prompt, sent again',p:[{q:3,kv:55,pre:92,tok:600,act:6},{q:1,kv:30,pre:10,tok:150,act:2},{q:0,kv:20,pre:0,tok:80,act:1},{q:2,kv:45,pre:85,tok:900,act:5}]},
+ {n:'Cold prompt',s:'no pod has seen it',p:[{q:4,kv:70,pre:0,tok:1400,act:9},{q:0,kv:25,pre:0,tok:200,act:2},{q:2,kv:50,pre:0,tok:700,act:5},{q:1,kv:35,pre:0,tok:400,act:3}]},
+ {n:'One pod overloaded',s:'it holds the prompt, but its queue is 8',p:[{q:8,kv:86,pre:95,tok:3000,act:14},{q:2,kv:40,pre:20,tok:500,act:4},{q:1,kv:35,pre:15,tok:350,act:3},{q:3,kv:55,pre:0,tok:800,act:6}]},
+ {n:'All idle',s:'every pod the same',p:[{q:0,kv:10,pre:0,tok:0,act:0},{q:0,kv:10,pre:0,tok:0,act:0},{q:0,kv:10,pre:0,tok:0,act:0},{q:0,kv:10,pre:0,tok:0,act:0}]}];
+ const MODES={
+  def:{t:'Default chart profile',sc:[['prefix-cache-scorer',3,'pre'],['queue-scorer',2,'q'],['kv-cache-utilization-scorer',2,'kv']],sl:['q','kv','pre'],adj:true,
+   note:'Filters: utilization-detector only. Weights from default-plugins.yaml; change them to see the ranking move.'},
+  aff:{t:'Optimized baseline (ODH default)',sc:[['token-load-scorer',1,'tok']],sl:['q','kv','pre','tok'],aff:true,
+   note:'Filters: utilization-detector, then prefix-cache-affinity-filter keeps pods holding 80% or more of the prompt (all pods if none do). The real filter also lets go of a sticky pod when its estimated time to first token is too long.'},
+  dec:{t:'P/D decode profile',sc:[['active-request-scorer',1,'act']],sl:['q','kv','act'],
+   note:'Filters: utilization-detector and decode-filter (all four pods here are decode pods). From guides/pd-disaggregation and the ODH default-pd preset.'}};
+ const SL={q:['Waiting queue',0,12,1,''],kv:['KV cache used',0,100,1,'%'],pre:['Prompt cached',0,100,1,'%'],tok:['In-flight tokens',0,4200,50,'k'],act:['Active requests',0,20,1,'']};
+ const COLS=['c2','c0','c1'];
+ let pods=SCN[0].p.map(o=>({...o})),mode='def',scn=0,W={};const wBox=$('rkw');
+ const pre=$('rkpre');SCN.forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','radio');b.innerHTML=s.n+'<small>'+s.s+'</small>';b.addEventListener('click',()=>{scn=i;pods=s.p.map(o=>({...o}));mark();cards();calc();});pre.appendChild(b);});
+ function mark(){[...pre.children].forEach((b,j)=>b.setAttribute('aria-checked',j===scn?'true':'false'));}
+ function cards(){const M=MODES[mode];$('rkpods').innerHTML=pods.map((p,i)=>'<div class="podc" id="pc'+i+'"><h3>pod '+NAMES[i]+'<span id="pt'+i+'">-</span></h3>'+
+   M.sl.map(k=>{const s=SL[k];return '<label for="r'+k+i+'">'+s[0]+' <output id="o'+k+i+'">'+p[k]+s[4]+'</output></label><input type="range" id="r'+k+i+'" min="'+s[1]+'" max="'+s[2]+'" step="'+s[3]+'" value="'+p[k]+'" data-p="'+i+'" data-k="'+k+'">';}).join('')+'</div>').join('');
+  $('rkpods').querySelectorAll('input').forEach(inp=>inp.addEventListener('input',()=>{const i=+inp.dataset.p,k=inp.dataset.k;pods[i][k]=+inp.value;$('o'+k+i).textContent=inp.value+SL[k][4];calc();}));}
+ function weights(){const M=MODES[mode];W={};M.sc.forEach(s=>W[s[0]]=s[1]);
+  wBox.style.display=M.adj?'':'none';
+  wBox.innerHTML=M.adj?M.sc.map(s=>'<div><label for="w-'+s[2]+'">'+s[0].replace('-scorer','').replace('kv-cache-utilization','kv-cache')+' <output id="wo-'+s[2]+'">×'+s[1]+'</output></label><input type="range" id="w-'+s[2]+'" min="0" max="5" step="1" value="'+s[1]+'" data-n="'+s[0]+'" data-k="'+s[2]+'"></div>').join(''):'';
+  wBox.querySelectorAll('input').forEach(inp=>inp.addEventListener('input',()=>{W[inp.dataset.n]=+inp.value;$('wo-'+inp.dataset.k).textContent='×'+inp.value;calc();}));
+  $('rkleg').innerHTML=M.sc.map((s,i)=>'<span><i class="'+COLS[i]+'"></i>'+s[0]+'</span>').join('');}
+ const f2=x=>(Math.round(x*100)/100).toFixed(2);
+ function calc(){const M=MODES[mode];
+  // filters
+  let cand=pods.map((p,i)=>i);const why={};
+  const util=cand.filter(i=>pods[i].q<5&&pods[i].kv<80);
+  if(util.length){cand.forEach(i=>{if(!util.includes(i))why[i]=pods[i].q>=5?'queue 5 or more':'KV cache 80% or more';});cand=util;}
+  let affNote='';
+  if(M.aff){const keep=cand.filter(i=>pods[i].pre>=80);if(keep.length){cand.forEach(i=>{if(!keep.includes(i))why[i]='holds under 80% of the prompt';});cand=keep;}else affNote=' No pod holds 80% of the prompt, so the affinity filter keeps them all.';}
+  if(!util.length)affNote=' Every pod is over the limits, so utilization-detector keeps them all.'+affNote;
+  // scores
+  const qs=cand.map(i=>pods[i].q),qmax=Math.max(...qs),qmin=Math.min(...qs);const amax=Math.max(...cand.map(i=>pods[i].act));
+  const S=i=>{const p=pods[i];return {'prefix-cache-scorer':p.pre/100,'queue-scorer':qmax===qmin?1:(qmax-p.q)/(qmax-qmin),'kv-cache-utilization-scorer':1-p.kv/100,
+   'token-load-scorer':1-Math.min(1,p.tok*1000/4194304),'active-request-scorer':p.act<=0?1:(amax-p.act)/amax};};
+  const wsum=M.sc.reduce((a,s)=>a+W[s[0]],0)||1;
+  const rows=pods.map((p,i)=>{const sc=S(i);const parts=M.sc.map(s=>W[s[0]]*sc[s[0]]);return {i,in:cand.includes(i),sc,parts,tot:parts.reduce((a,b)=>a+b,0)};});
+  const live=rows.filter(r=>r.in).sort((a,b)=>b.tot-a.tot||a.i-b.i),out=rows.filter(r=>!r.in);
+  const top=live[0].tot,ties=live.filter(r=>Math.abs(r.tot-top)<1e-9);
+  $('rkbars').innerHTML=live.concat(out).map((r,k)=>'<div class="bar'+(r.in?'':' out')+'"><span>'+(r.in?'#'+(k+1)+' ':'')+'pod '+NAMES[r.i]+'</span><div class="tr" title="'+M.sc.map((s,j)=>s[0]+': '+f2(r.sc[s[0]])).join(', ')+'">'+(r.in?r.parts.map((v,j)=>'<i class="'+COLS[j]+'" style="width:'+(100*v/wsum)+'%"></i>').join(''):'')+'</div><b>'+(r.in?f2(r.tot):'out')+'</b></div>').join('');
+  pods.forEach((p,i)=>{const r=rows[i];const c=$('pc'+i);c.classList.toggle('win',ties.length===1&&r===ties[0]);c.classList.toggle('out',!r.in);
+   $('pt'+i).textContent=!r.in?'filtered':(ties.includes(r)?(ties.length>1?'tie':'picked'):'#'+(live.indexOf(r)+1));});
+  const w=ties[0];let v;
+  if(ties.length>1)v='<b>Tie</b> between pods '+ties.map(r=>NAMES[r.i]).join(', ')+' at '+f2(top)+'. max-score-picker breaks ties in turn, so these pods take turns.';
+  else v='<b>Pod '+NAMES[w.i]+' wins</b> with '+f2(top)+(live[1]?', ahead of pod '+NAMES[live[1].i]+' at '+f2(live[1].tot):'')+'.';
+  const outs=out.map(r=>'pod '+NAMES[r.i]+' ('+why[r.i]+')');
+  if(outs.length)v+=' Filtered out first: '+outs.join(', ')+'.';
+  $('rkv').innerHTML=v+affNote;
+  $('rkm').textContent='pod '+NAMES[w.i]+' = '+M.sc.map(s=>W[s[0]]+' × '+f2(w.sc[s[0]])).join(' + ')+' = '+f2(w.tot)+'\n'+M.note;}
+ seg('rkmode',m=>{mode=m;$('rkt').textContent='Ranking: '+MODES[m].t;weights();cards();calc();});
+ mark();
+ window.__rank={get pods(){return pods;},calc};})();
+
+/* 8. flow control: placement diagram */
+(()=>{const s=$('fcsvg');let h='';
+ const bx=(x,y,w,hh,t,st,cls)=>{h+='<rect class="bx'+(cls?' '+cls:'')+'" x="'+x+'" y="'+y+'" width="'+w+'" height="'+hh+'" rx="10"/><text x="'+(x+12)+'" y="'+(y+24)+'">'+t+'</text>'+(st?'<text class="ts" x="'+(x+12)+'" y="'+(y+42)+'">'+st+'</text>':'');};
+ h+='<rect class="grp" x="250" y="20" width="560" height="200" rx="16"/><text class="pk" x="266" y="42">inside the EPP</text>';
+ bx(20,95,95,56,'Client','request');bx(140,95,90,56,'Proxy','ext-proc');
+ bx(270,95,110,56,'Parse','model, priority');
+ bx(400,60,200,126,'Flow control','',"hot");
+ h+='<text class="ts" x="412" y="108" style="fill:#ffe0ec">1. priority band</text><text class="ts" x="412" y="126" style="fill:#ffe0ec">2. fairness between tenants</text><text class="ts" x="412" y="144" style="fill:#ffe0ec">3. ordering inside a queue</text><text class="ts" x="412" y="170" style="fill:#fff">gate: saturation detector</text>';
+ bx(620,95,170,56,'Scheduler','filter · score · pick');
+ bx(840,95,140,56,'Chosen pod','the proxy sends it');
+ h+='<path d="M115 123 H140"/><path d="M230 123 H270"/><path d="M380 123 H400"/><path d="M600 123 H620"/><path d="M790 123 H840"/>';
+ h+='<text class="ts" x="400" y="206">full pool: the request waits here, not in vLLM</text><text class="ts" x="620" y="80">runs only when a pod has room</text>';
+ h+='<text class="ts" x="270" y="240">Flow control off: requests go from Parse straight to the Scheduler. Only negative priority is checked, and rejected if the pool is saturated.</text>';
+ s.innerHTML=h;})();
+
+/* 9. flow control: simulation */
+(()=>{const svg=$('qsvg');const BANDS=[{n:'premium',pr:100,share:.25,col:'var(--pink)',max:24},{n:'standard',pr:0,share:.45,col:'#7fb6c8',max:24},{n:'best effort',pr:-10,share:.30,col:'#f5a623',max:12}];
+ const arr=$('fcarr'),cap=$('fccap'),ttl=$('fcttl'),on=$('fcon'),play=$('fcplay');
+ let t=0,acc=0,q=[[],[],[]],busy=[],vq=[],stat,timer=null,seed=7;
+ const rnd=()=>{seed=(seed*16807)%2147483647;return (seed-1)/2147483646;};
+ function reset(){t=0;acc=0;q=[[],[],[]];busy=[];vq=[];stat={served:[0,0,0],wait:[0,0,0],rej:0,ttl:0,shed:0};}
+ reset();
+ const DT=0.2;
+ function step(){const lam=+arr.value,C=+cap.value,T=+ttl.value,fc=on.checked;t+=DT;
+  // finish
+  busy=busy.filter(r=>r.end>t);
+  // arrivals
+  acc+=lam*DT;while(acc>=1){acc-=1;const x=rnd();const b=x<BANDS[0].share?0:x<BANDS[0].share+BANDS[1].share?1:2;const r={b,at:t,dur:1.6+rnd()*1.6};
+   if(fc){if(q[b].length>=BANDS[b].max){stat.rej++;}else q[b].push(r);}
+   else{const sat=busy.length+vq.length>=C;if(sat&&BANDS[b].pr<0){stat.shed++;}else vq.push(r);}}
+  if(fc){ // ttl
+   q.forEach((qq,b)=>{const keep=qq.filter(r=>t-r.at<=T);stat.ttl+=qq.length-keep.length;q[b]=keep;});
+   while(busy.length<C){const b=q.findIndex(x=>x.length);if(b<0)break;const r=q[b].shift();r.end=t+r.dur;busy.push(r);stat.served[b]++;stat.wait[b]+=t-r.at;}
+   // anything that was waiting in vLLM from an off period drains first
+   while(vq.length&&busy.length<C){const r=vq.shift();r.end=t+r.dur;busy.push(r);stat.served[r.b]++;stat.wait[r.b]+=t-r.at;}
+  }else{ // no flow control: pods accept everything, vLLM queues it first come first served
+   q.forEach((qq,b)=>{while(qq.length)vq.push(qq.shift());});
+   while(vq.length&&busy.length<C){const r=vq.shift();r.end=t+r.dur;busy.push(r);stat.served[r.b]++;stat.wait[r.b]+=t-r.at;}}
+  draw();}
+ function draw(){const C=+cap.value,fc=on.checked;const sat=Math.min(1,(busy.length+vq.length)/C);
+  let h='';
+  BANDS.forEach((b,i)=>{const y=30+i*80;h+='<rect class="lane" x="10" y="'+y+'" width="470" height="62" rx="10"/><text x="22" y="'+(y+22)+'">'+b.n+'</text><text class="ts" x="22" y="'+(y+40)+'">priority '+b.pr+(fc?' · '+q[i].length+' waiting':'')+'</text>';
+   q[i].slice(0,20).forEach((r,k)=>{h+='<circle class="rq" cx="'+(466-k*14)+'" cy="'+(y+31)+'" r="6" fill="'+b.col+'"/>';});
+   if(q[i].length>20)h+='<text class="ts" x="140" y="'+(y+56)+'">+'+(q[i].length-20)+' more</text>';});
+  const open=fc&&busy.length<C;
+  h+='<rect class="gate'+(open||!fc?' open':'')+'" x="492" y="30" width="10" height="222" rx="4"/><text class="ts" x="478" y="278">'+(fc?(open?'gate open':'gate closed: pool full'):'no gate')+'</text>';
+  h+='<rect class="lane" x="520" y="30" width="370" height="140" rx="10"/><text x="532" y="52">pool: '+busy.length+' of '+C+' slots busy</text>';
+  for(let k=0;k<C;k++){const r=busy[k];const x=532+(k%12)*29,y=64+Math.floor(k/12)*40;h+='<rect class="slot'+(r?' busy':'')+'" x="'+x+'" y="'+y+'" width="24" height="32" rx="5"'+(r?' style="fill:'+BANDS[r.b].col+'"':'')+'/>';}
+  h+='<rect class="lane" x="520" y="182" width="370" height="70" rx="10"/><text x="532" y="204">waiting inside vLLM: '+vq.length+'</text><text class="ts" x="532" y="222">first come, first served, priority ignored</text>';
+  vq.slice(0,24).forEach((r,k)=>{h+='<circle cx="'+(538+k*14)+'" cy="'+238+'" r="5" fill="'+BANDS[r.b].col+'"/>';});
+  h+='<text class="ts" x="700" y="20">saturation '+Math.round(sat*100)+'%</text><rect class="gauge" x="790" y="11" width="100" height="10" rx="5"/><rect class="gfill" x="790" y="11" width="'+(100*sat)+'" height="10" rx="5"/>';
+  svg.innerHTML=h;
+  const aw=i=>stat.served[i]?(stat.wait[i]/stat.served[i]).toFixed(1)+' s':'-';
+  $('fccnt').innerHTML='<div><b>'+aw(0)+'</b><span>premium average wait</span></div><div><b>'+aw(1)+'</b><span>standard average wait</span></div><div><b>'+(stat.rej+stat.ttl+stat.shed)+'</b><span>429s ('+stat.rej+' queue full, '+stat.ttl+' TTL, '+stat.shed+' shed)</span></div><div><b>'+vq.length+'</b><span>piled up inside vLLM</span></div>';
+  $('fcexp').textContent=fc?(open?'The pool has room, so the gate is open and requests pass straight through, highest band first.':'The pool is full. New requests wait in the EPP. When a slot frees up, premium goes first; best effort waits and is dropped after its TTL.')
+   :'No flow control: every request goes to a pod right away and waits in vLLM\'s own queue in arrival order, so premium waits behind best effort. Only negative priority is shed when saturated.';}
+ [arr,cap,ttl].forEach(x=>x.addEventListener('input',()=>{$(x.id+'o').textContent=x.value+(x===ttl?' s':'');draw();}));
+ on.addEventListener('change',()=>{reset();draw();});
+ function run(){if(timer)return;timer=setInterval(step,100);play.textContent='Pause';}
+ function stop(){clearInterval(timer);timer=null;play.textContent='Play';}
+ play.addEventListener('click',()=>timer?stop():run());
+ // run only while visible
+ draw();
+ if('IntersectionObserver' in window){new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){if(play.textContent==='Pause'||!play.dataset.user)run();}else if(timer){clearInterval(timer);timer=null;}}),{threshold:.1}).observe(svg);}
+ else run();
+ play.addEventListener('click',()=>play.dataset.user='1');
+ window.__fc={step,get stat(){return stat;},get q(){return q;},reset};})();
+
+seg('fcsrc',m=>{$('fccfg').innerHTML=code(FCCFG[m][0],FCCFG[m][1]);});
+
+/* 10. upstream vs downstream */
+$('udt').innerHTML=UD.map(r=>'<tr><td data-l="Piece"><b>'+r[0]+'</b></td><td data-l="Upstream">'+esc(r[1])+'</td><td data-l="ODH">'+esc(r[2])+'</td></tr>').join('');
+seg('inst',m=>{$('instb').innerHTML=code(INST[m][0],INST[m][1]);});
+
+}
+</script>
+</body>
+</html>

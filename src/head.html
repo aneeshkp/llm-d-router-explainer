@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llm-d Router, explained</title>
+<meta name="description" content="How the llm-d Router picks a model server for every LLM request: Gateway API and InferencePool, the Endpoint Picker, its sidecars, routing plugins for each workload, an interactive scorer ranking, and flow control. Upstream llm-d and downstream Open Data Hub.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://aneeshkp.github.io/llm-d-router-explainer/">
+<meta property="og:title" content="llm-d Router, explained">
+<meta property="og:description" content="Follow one LLM request through the Gateway, the Endpoint Picker, flow control and the scorers, then rank pods yourself. Upstream llm-d and downstream Open Data Hub, built up one block at a time.">
+<meta property="og:image" content="https://aneeshkp.github.io/llm-d-router-explainer/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Diagram of a request passing through the llm-d Router proxy and Endpoint Picker to the best model server pod">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="llm-d Router, explained">
+<meta name="twitter:description" content="Gateway API, the Endpoint Picker, sidecars, routing plugins by workload, a live scorer ranking and flow control, step by step.">
+<meta name="twitter:image" content="https://aneeshkp.github.io/llm-d-router-explainer/og-image.png">
+<meta name="claude:search" content="A project page explaining the llm-d Router (formerly the llm-d inference scheduler): the proxy plus Endpoint Picker (EPP), Gateway API Inference Extension InferencePool, HTTPRoute and Gateway, InferenceObjective and InferenceModelRewrite, the Envoy sidecar in standalone mode and the P/D disaggregation routing sidecar, EndpointPickerConfig, filters, scorers and pickers by workload, an interactive scorer ranker, and flow control with priority bands, fairness, ordering and saturation detection. Covers upstream llm-d and downstream Open Data Hub KServe LLMInferenceService.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+{{CSS}}
+</style>
+</head>

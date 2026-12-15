@@ -1,0 +1,242 @@
+<body>
+<nav><div class="wrap">
+<b>llm-d Router</b>
+<a href="#blocks">Building blocks</a>
+<a href="#journey">One request</a>
+<a href="#gateway">Gateway API</a>
+<a href="#sidecars">Sidecars</a>
+<a href="#config">Routing config</a>
+<a href="#workloads">Plugins by workload</a>
+<a href="#ranker">Plugin ranker</a>
+<a href="#flow">Flow control</a>
+<a href="#updown">Upstream and downstream</a>
+<button class="copy" id="theme" type="button" aria-label="Switch between dark and light">Light</button>
+</div></nav>
+
+<header class="band"><div class="wrap hero">
+<div>
+<h1>llm-d Router, explained</h1>
+<p class="lede">A normal load balancer spreads requests evenly. LLM requests are not even: one prompt is 50 tokens, the next is 40,000, and a pod that already holds your prompt in its KV cache can answer far faster. The llm-d Router looks at every request and every pod, then sends the request to the pod most likely to answer it quickly.</p>
+<p class="lede" style="margin-top:6px">This page builds it up one piece at a time: the Gateway API objects, the Endpoint Picker and its sidecars, the plugins for each workload, and flow control.</p>
+<div class="btns"><a class="btn p" href="#journey">Follow one request</a><a class="btn" href="#ranker">Rank pods yourself</a><a class="btn" href="https://github.com/llm-d/llm-d-router">GitHub repo</a></div>
+</div>
+<svg id="pipe" viewBox="0 0 680 330" role="img" aria-label="A client request goes to the proxy, the proxy asks the Endpoint Picker which pod to use over ext-proc, then forwards the request to the chosen pod">
+<rect class="box" x="10" y="135" width="104" height="60" rx="10"/><text x="62" y="161" text-anchor="middle">Client</text><text class="sm" x="62" y="179" text-anchor="middle">OpenAI API call</text>
+<rect class="box" x="160" y="122" width="150" height="86" rx="12"/><text x="235" y="152" text-anchor="middle">Proxy</text><text class="sm" x="235" y="171" text-anchor="middle">Gateway, or Envoy</text><text class="sm" x="235" y="187" text-anchor="middle">in standalone mode</text>
+<rect class="box" x="120" y="236" width="380" height="84" rx="12"/><text x="140" y="256">Endpoint Picker (EPP)</text>
+<rect class="box" x="134" y="266" width="76" height="40" rx="8"/><text class="sm" x="172" y="290" text-anchor="middle">parse</text>
+<rect class="hot" x="218" y="266" width="110" height="40" rx="8"/><text class="w sm" x="273" y="290" text-anchor="middle" style="fill:#fff">flow control</text>
+<rect class="box" x="336" y="266" width="152" height="40" rx="8"/><text class="sm" x="412" y="290" text-anchor="middle">filter · score · pick</text>
+<path d="M114 165 H160"/><path class="dash" d="M235 208 V236"/><text class="sm" x="244" y="226">ext-proc gRPC :9002</text>
+<g id="pods">
+<rect class="box" x="530" y="30" width="140" height="54" rx="10"/><text x="546" y="54">pod A</text><text class="sm" x="546" y="72">vLLM · queue 6</text>
+<rect class="hot" x="530" y="98" width="140" height="54" rx="10"/><text class="w" x="546" y="122">pod B</text><text class="w sm" x="546" y="140" style="fill:#ffe0ec">prompt cached</text>
+<rect class="box" x="530" y="166" width="140" height="54" rx="10"/><text x="546" y="190">pod C</text><text class="sm" x="546" y="208">vLLM · KV 85%</text>
+<rect class="box" x="530" y="234" width="140" height="54" rx="10"/><text x="546" y="258">pod D</text><text class="sm" x="546" y="276">vLLM · idle, cold</text>
+</g>
+<path class="dash" d="M310 150 C420 150 420 57 530 57"/><path d="M310 160 C420 160 420 125 530 125" style="stroke:var(--pink);stroke-width:2.5"/><path class="dash" d="M310 170 C420 170 420 193 530 193"/><path class="dash" d="M310 180 C420 180 420 261 530 261"/>
+<circle class="dot" r="7" fill="#ff2e7e"><animateMotion dur="5s" repeatCount="indefinite" path="M114 165 H235 V286 V165 C420 160 420 125 530 125"/></circle>
+</svg>
+</div></header>
+
+<section class="figs band" aria-label="Key numbers"><div class="wrap">
+<div class="fig"><b>1<em>:</em>1</b><span>one Endpoint Picker per InferencePool</span></div>
+<div class="fig"><b>9002</b><span>the gRPC port where the proxy asks the EPP which pod to use</span></div>
+<div class="fig"><b>3<em>·</em>2<em>·</em>2</b><span>default weights: prefix cache, queue, KV cache</span></div>
+<div class="fig"><b>50<em>ms</em></b><span>how often the EPP refreshes pod metrics</span></div>
+</div></section>
+
+<section class="band" id="blocks"><div class="wrap">
+<h2>The building blocks</h2>
+<p>Eight pieces make the whole router. Click each one, in order. Each card says what the piece does, who creates it upstream in llm-d, and who creates it downstream in Open Data Hub (OpenShift AI), where one <code>LLMInferenceService</code> makes most of them for you.</p>
+<div class="legend"><span><i style="background:#7fb6c8"></i>Kubernetes Gateway API and Inference Extension</span><span><i style="background:var(--pink)"></i>llm-d Router</span><span><i style="background:#f5a623"></i>model server</span></div>
+<div class="blk" id="blk" role="tablist" aria-label="Building blocks"></div>
+<div class="blkd" id="blkd" role="tabpanel" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="journey" style="background:var(--card)"><div class="wrap">
+<h2>Follow one request</h2>
+<p>Press play to watch one chat request travel from the client to a GPU and back. Turn flow control and prefill/decode split on or off to see which steps change. Link straight here with <code>#journey</code>.</p>
+<div class="sbar">
+<button class="btn p" id="jplay" type="button">Play</button>
+<button class="btn" id="jprev" type="button" aria-label="Previous step">Back</button>
+<button class="btn" id="jnext" type="button" aria-label="Next step">Next</button>
+<label class="tg"><input type="checkbox" id="jfc"> Flow control on</label>
+<label class="tg"><input type="checkbox" id="jpd"> Prefill/decode split</label>
+</div>
+<div class="stage"><div class="scroll"><svg id="scene2" viewBox="0 0 980 360" role="img" aria-label="Animated request path through the llm-d Router"></svg></div></div>
+<div class="phases" id="jsteps" role="tablist" aria-label="Steps"></div>
+<div class="narr" id="jnarr" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="gateway"><div class="wrap">
+<h2>Gateway API: how traffic reaches the router</h2>
+<p>The router plugs into the standard Kubernetes Gateway API. The key idea from the Gateway API Inference Extension: an <code>HTTPRoute</code> can point at an <code>InferencePool</code> instead of a Service. An InferencePool looks like a Service (it selects pods by label) but it also names an Endpoint Picker. When the proxy sees an InferencePool backend, it stops choosing a pod itself and asks the EPP.</p>
+<div class="mode"><div class="seg" role="radiogroup" aria-label="Deployment mode" id="gwmode">
+<button type="button" role="radio" aria-checked="true" data-m="gw">Gateway mode</button>
+<button type="button" role="radio" aria-checked="false" data-m="sa">Standalone mode</button>
+<button type="button" role="radio" aria-checked="false" data-m="odh">Open Data Hub</button>
+</div></div>
+<div id="gwbody"></div>
+<h3 style="margin-top:28px">The InferencePool, field by field</h3>
+<table class="diff stack mini"><thead><tr><th>Field</th><th>What it does</th><th>Example</th></tr></thead><tbody>
+<tr><td data-l="Field"><code>selector.matchLabels</code></td><td data-l="Does">Which pods are model servers in this pool. Same idea as a Service selector.</td><td data-l="Example"><code>llm-d.ai/guide: optimized-baseline</code></td></tr>
+<tr><td data-l="Field"><code>targetPorts</code></td><td data-l="Does">Port the proxy sends traffic to on each pod. Several ports means several data parallel ranks per pod (Wide EP uses 8000 to 8007).</td><td data-l="Example"><code>- number: 8000</code></td></tr>
+<tr><td data-l="Field"><code>appProtocol</code></td><td data-l="Does">HTTP, or HTTPS when the model servers serve TLS.</td><td data-l="Example"><code>http</code></td></tr>
+<tr><td data-l="Field"><code>endpointPickerRef</code></td><td data-l="Does">The Service of the EPP that picks pods for this pool, and its gRPC port.</td><td data-l="Example"><code>name: my-pool-epp, port: 9002</code></td></tr>
+<tr><td data-l="Field"><code>endpointPickerRef.failureMode</code></td><td data-l="Does">What the proxy does if the EPP is down. <code>FailClose</code> (API default) returns an error. <code>FailOpen</code> sends traffic to some pod without the EPP, so without smart routing and without flow control.</td><td data-l="Example"><code>FailOpen</code> in llm-d recipes and ODH</td></tr>
+</tbody></table>
+<p class="note" style="margin-top:10px">Source: <code>api/v1/inferencepool_types.go</code> in kubernetes-sigs/gateway-api-inference-extension, which now owns only InferencePool and the Endpoint Picker Protocol. The EPP itself, InferenceObjective and InferenceModelRewrite live in llm-d/llm-d-router.</p>
+</div></section>
+
+<section class="band" id="sidecars" style="background:var(--card)"><div class="wrap">
+<h2>The sidecars and how they start</h2>
+<p>Two different sidecars show up around the router. They do different jobs and start in different ways, so it helps to keep them apart.</p>
+<div class="mode"><div class="seg" role="radiogroup" aria-label="Which sidecar" id="scmode">
+<button type="button" role="radio" aria-checked="true" data-m="pd">Routing sidecar on decode pods</button>
+<button type="button" role="radio" aria-checked="false" data-m="envoy">Envoy sidecar in the EPP pod</button>
+</div></div>
+<div class="two" style="margin-top:16px">
+<div>
+<svg id="podsvg" viewBox="0 0 520 330" role="img" aria-label="Containers inside the pod and the order they start"></svg>
+<div class="sbar"><button class="btn p" id="scplay" type="button">Start the pod</button><span class="note" id="scnote"></span></div>
+</div>
+<div><ol class="tl" id="sctl"></ol></div>
+</div>
+<div id="scyaml"></div>
+</div></section>
+
+<section class="band" id="config"><div class="wrap">
+<h2>How routing is configured</h2>
+<p>All routing behaviour lives in one file: an <code>EndpointPickerConfig</code> (<code>apiVersion: llm-d.ai/v1</code>). It is not a Kubernetes custom resource. The EPP reads it once at startup from <code>--config-file</code> or <code>--config-text</code>. Upstream you pass it through Helm values (<code>router.epp.pluginsCustomConfig</code>). In Open Data Hub you put it in <code>spec.router.scheduler.config.inline</code> or point <code>config.ref</code> at a ConfigMap.</p>
+<p>Click a section to see what it controls.</p>
+<div class="anat">
+<div class="secs" id="anatbtn" role="tablist" aria-label="Config sections"></div>
+<div><div class="panel" id="anatd" aria-live="polite"></div>
+<div class="codehead"><span>EndpointPickerConfig</span><button class="copy" type="button" data-copy="anatpre">Copy</button></div>
+<pre id="anatpre"></pre></div>
+</div>
+<h3 style="margin-top:28px">What you get without writing anything</h3>
+<table class="diff stack mini"><thead><tr><th>If you leave out</th><th>The EPP adds</th></tr></thead><tbody>
+<tr><td data-l="Left out">schedulingProfiles</td><td data-l="Added">One profile named <code>default</code> that uses every filter, scorer and picker you declared.</td></tr>
+<tr><td data-l="Left out">a profile handler</td><td data-l="Added"><code>single-profile-handler</code>. Two or more profiles need <code>disagg-profile-handler</code> or <code>header-profile-handler</code>.</td></tr>
+<tr><td data-l="Left out">a picker</td><td data-l="Added"><code>max-score-picker</code>. Ties are broken in turn (round robin).</td></tr>
+<tr><td data-l="Left out">producers a scorer needs</td><td data-l="Added">The matching data producer, for example <code>approx-prefix-cache-producer</code> for prefix scoring or <code>inflight-load-producer</code> for token load.</td></tr>
+<tr><td data-l="Left out">metrics source</td><td data-l="Added"><code>metrics-data-source</code> and <code>core-metrics-extractor</code>, which read queue depth and KV cache use from each pod.</td></tr>
+<tr><td data-l="Left out">nothing, always on</td><td data-l="Added"><code>utilization-detector</code> as a filter in every profile. It drops pods whose metrics are older than 200 ms, whose queue is 5 or more, or whose KV cache is 80% or more full. If that would drop every pod, it keeps them all.</td></tr>
+</tbody></table>
+<p class="note" style="margin-top:10px">Check a config before you deploy with <code>--validate-config</code>. <code>--watch-config-file</code> reloads only the scheduling profiles without a restart. Source: <code>docs/architecture/router/configuration.md</code> in llm-d/llm-d.</p>
+</div></section>
+
+<section class="band" id="workloads" style="background:var(--card)"><div class="wrap">
+<h2>Which plugins for which workload</h2>
+<p>Plugins are the building blocks inside the EPP. They come in a fixed order: <b>producers</b> gather data, <b>filters</b> remove pods, <b>scorers</b> rate the rest from 0 to 1, and a <b>picker</b> chooses. Pick a workload to see the set llm-d ships for it. Every set below is copied from a real guide or preset.</p>
+<div class="wl" id="wl" role="radiogroup" aria-label="Workload"></div>
+<div class="panel" style="margin-top:16px" id="wld" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="ranker"><div class="wrap">
+<h2>Plugin ranker</h2>
+<p>Here is the scoring step you can touch. Four pods, one incoming request. Each scorer gives every pod a number from 0 to 1, the EPP multiplies by the scorer's weight and adds them up, and the picker takes the highest total. Move the sliders and watch the ranking change.</p>
+<div class="mode">
+<div class="seg" role="radiogroup" aria-label="Scoring setup" id="rkmode">
+<button type="button" role="radio" aria-checked="true" data-m="def">Default chart profile</button>
+<button type="button" role="radio" aria-checked="false" data-m="aff">Optimized baseline</button>
+<button type="button" role="radio" aria-checked="false" data-m="dec">P/D decode profile</button>
+</div>
+</div>
+<div class="presets" id="rkpre" role="radiogroup" aria-label="Scenario"></div>
+<div class="rk">
+<div><div class="pods" id="rkpods"></div></div>
+<div class="panel">
+<h3 id="rkt">Ranking</h3>
+<div class="weights" id="rkw"></div>
+<div class="bars" id="rkbars"></div>
+<div class="legend" id="rkleg"></div>
+<div class="verdict" id="rkv" aria-live="polite"></div>
+<div class="math" id="rkm"></div>
+</div>
+</div>
+<p class="note" style="margin-top:14px">Formulas from the plugin READMEs in llm-d/llm-d-router v1.1.0. Queue: (max queue minus this pod's queue) divided by (max minus min) across pods, 1.0 if all equal. KV cache: 1 minus usage. Prefix cache: share of the prompt already cached on that pod. Token load: 1 minus in-flight tokens over 4,194,304. Active requests: 1.0 when idle, else (max minus this pod's count) over max. Real prefix matching is done in 64 token blocks; here you set the share directly.</p>
+</div></section>
+
+<section class="band" id="flow" style="background:var(--card)"><div class="wrap">
+<h2>Flow control</h2>
+<p>Scoring answers "which pod". Flow control answers "should this request go out now, or wait". It is off by default. When you turn it on, it sits inside the EPP, <b>after</b> the request is parsed and <b>before</b> the scheduler filters, scores and picks. If every pod is busy, the request waits in a queue in the EPP instead of piling up in a vLLM queue, so the pod choice is made late, when a pod is actually free.</p>
+<div class="stage"><div class="scroll"><svg id="fcsvg" viewBox="0 0 1000 250" role="img" aria-label="Where flow control sits: proxy, then EPP parse, then flow control, then scheduler, then pod"></svg></div></div>
+
+<h3 style="margin-top:28px">Three decisions, in order</h3>
+<div class="lvl">
+<div><b>1</b><h3>Priority band</h3><p>Higher priority always goes first. Priority comes from the <code>InferenceObjective</code> named in the <code>x-llm-d-inference-objective</code> header. No header means priority 0.</p></div>
+<div><b>2</b><h3>Fairness</h3><p>Inside one band, which tenant goes next. Tenant comes from <code>x-llm-d-inference-fairness-id</code>. Default <code>global-strict</code>; also <code>round-robin</code>, weighted fair share and program-aware.</p></div>
+<div><b>3</b><h3>Ordering</h3><p>Inside one tenant's queue, which request goes next. Default <code>fcfs</code> (first come, first served); also <code>edf</code> and <code>slo-deadline</code> using <code>x-llm-d-slo-ttft-ms</code>.</p></div>
+</div>
+
+<h3 style="margin-top:28px">Watch it under load</h3>
+<p>Three bands from the llm-d flow-control guide: premium (100), standard (0) and best effort (minus 10). The gate opens only while the saturation detector says the pool has room.</p>
+<div class="ctl2">
+<div><label for="fcarr">New requests per second <output id="fcarro">8</output></label><input type="range" id="fcarr" min="1" max="20" value="8"></div>
+<div><label for="fccap">Pool capacity (concurrent) <output id="fccapo">10</output></label><input type="range" id="fccap" min="4" max="24" value="10"></div>
+<div><label for="fcttl">Request TTL in queue <output id="fcttlo">6 s</output></label><input type="range" id="fcttl" min="2" max="20" value="6"></div>
+</div>
+<div class="sbar"><button class="btn p" id="fcplay" type="button">Pause</button><label class="tg"><input type="checkbox" id="fcon" checked> Flow control on</label><span class="note">Time is sped up. Each dot is one request.</span></div>
+<div class="stage"><div class="scroll"><svg id="qsvg" viewBox="0 0 900 300" role="img" aria-label="Queues for three priority bands feeding a gate into the pool"></svg></div></div>
+<div class="cnt" id="fccnt"></div>
+<p class="note" id="fcexp" style="margin-top:8px"></p>
+
+<h3 style="margin-top:28px">How to turn it on and configure it</h3>
+<div class="mode"><div class="seg" role="radiogroup" aria-label="Where" id="fcsrc">
+<button type="button" role="radio" aria-checked="true" data-m="up">Upstream Helm values</button>
+<button type="button" role="radio" aria-checked="false" data-m="obj">InferenceObjectives</button>
+<button type="button" role="radio" aria-checked="false" data-m="odh">Open Data Hub</button>
+</div></div>
+<div id="fccfg"></div>
+
+<div class="two">
+<div>
+<h3 style="margin-top:20px">Defaults worth knowing</h3>
+<table class="diff stack mini"><thead><tr><th>Setting</th><th>Default</th></tr></thead><tbody>
+<tr><td data-l="Setting"><code>maxBytes</code>, <code>maxRequests</code> (whole pool)</td><td data-l="Default">0, which means no limit</td></tr>
+<tr><td data-l="Setting"><code>defaultRequestTTL</code></td><td data-l="Default">60s</td></tr>
+<tr><td data-l="Setting">a band you did not list</td><td data-l="Default">maxBytes 1G, maxRequests 5000</td></tr>
+<tr><td data-l="Setting">saturation detector</td><td data-l="Default"><code>utilization-detector</code>: per pod max(queue / 5, KV / 0.8), averaged over the pool</td></tr>
+<tr><td data-l="Setting"><code>concurrency-detector</code></td><td data-l="Default">in-flight / capacity, <code>maxConcurrency</code> 100 per pod, mode requests, tokens or hybrid</td></tr>
+<tr><td data-l="Setting"><code>enableEviction</code></td><td data-l="Default">false. When true, running negative-priority requests can be cut to make room</td></tr>
+</tbody></table>
+</div>
+<div>
+<h3 style="margin-top:20px">When a request does not make it</h3>
+<table class="diff stack mini"><thead><tr><th>Why</th><th>Status</th><th>x-llm-d-request-dropped-reason</th></tr></thead><tbody>
+<tr><td data-l="Why">Queue full</td><td data-l="Status">429</td><td data-l="Reason"><code>rejected-saturated</code></td></tr>
+<tr><td data-l="Why">Waited past TTL</td><td data-l="Status">429</td><td data-l="Reason"><code>rejected-ttl-expired</code></td></tr>
+<tr><td data-l="Why">No pods in pool</td><td data-l="Status">503</td><td data-l="Reason"><code>rejected-no-endpoints</code></td></tr>
+<tr><td data-l="Why">Client went away</td><td data-l="Status">503</td><td data-l="Reason"><code>rejected-context-cancelled</code></td></tr>
+<tr><td data-l="Why">EPP shutting down</td><td data-l="Status">503</td><td data-l="Reason"><code>rejected-shutting-down</code></td></tr>
+<tr><td data-l="Why">Evicted (eviction on)</td><td data-l="Status">429</td><td data-l="Reason"><code>evicted</code></td></tr>
+</tbody></table>
+</div>
+</div>
+<p class="note" style="margin-top:12px">With flow control off, requests with negative priority still get a 429 when the pool is saturated; everything else goes straight to the scheduler. Queues live in EPP memory and are lost if the EPP restarts. With <code>failureMode: FailOpen</code>, traffic bypasses the EPP when it is down, so flow control does not apply then. Sources: <code>docs/architecture/router/flow-control.md</code> and <code>guides/flow-control</code> in llm-d/llm-d.</p>
+</div></section>
+
+<section class="band" id="updown"><div class="wrap">
+<h2>Upstream and downstream</h2>
+<p>Same router, two ways to run it. Upstream llm-d gives you Helm charts and guides, and you assemble the pieces. Downstream, Open Data Hub (and OpenShift AI) wraps the same images in KServe's <code>LLMInferenceService</code>, and its controller writes the Gateway API objects, the EPP and the sidecar for you.</p>
+<table class="diff stack"><thead><tr><th>Piece</th><th>Upstream llm-d</th><th>Downstream Open Data Hub</th></tr></thead><tbody id="udt"></tbody></table>
+<h3 style="margin-top:28px">Smallest working setup</h3>
+<div class="mode"><div class="seg" role="radiogroup" aria-label="Install path" id="inst">
+<button type="button" role="radio" aria-checked="true" data-m="up">Upstream Helm</button>
+<button type="button" role="radio" aria-checked="false" data-m="odh">Open Data Hub</button>
+</div></div>
+<div id="instb"></div>
+</div></section>
+
+<footer class="band"><div class="wrap">
+<div><b>llm-d Router, explained</b><br><span style="color:#9fc3d0">Researched against llm-d/llm-d-router v1.1.0, llm-d/llm-d guides and opendatahub-io/kserve, December 2026. Animations are illustrations; numbers in YAML are from the projects.</span></div>
+<div><a href="https://github.com/llm-d/llm-d-router">llm-d-router</a> · <a href="https://github.com/llm-d/llm-d">llm-d guides</a> · <a href="https://github.com/kubernetes-sigs/gateway-api-inference-extension">Gateway API Inference Extension</a> · <a href="https://github.com/opendatahub-io/kserve">opendatahub-io/kserve</a> · <a href="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/">Batch Gateway explainer</a></div>
+</div></footer>
+<script>
+{{JS}}
+</script>
+</body>
+</html>
