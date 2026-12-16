@@ -363,7 +363,7 @@ nav .wrap>*{flex:0 0 auto}
 footer .series{flex:1 1 100%;padding-bottom:26px;margin-bottom:8px;border-bottom:1px solid #1d4a5c}
 footer .series-k{margin:0 0 12px;color:#9fc3d0;font-size:14px;letter-spacing:.02em}
 footer .series-k b{color:var(--ice);font-family:'Space Grotesk',Inter,sans-serif;font-size:17px;letter-spacing:0}
-footer .series ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+footer .series ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 footer .series a{display:flex;gap:12px;align-items:flex-start;height:100%;box-sizing:border-box;padding:14px 16px;border:1px solid #1d4a5c;border-radius:12px;background:#0b3242;color:var(--ice);text-decoration:none;transition:border-color .15s}
 footer .series a:hover,footer .series a:focus-visible{border-color:#9fc3d0}
 footer .series a[aria-current=page]{border:2px solid var(--pink);padding:13px 15px}
@@ -373,7 +373,7 @@ footer .series .st2{display:flex;flex-direction:column;gap:2px;min-width:0}
 footer .series .st2 b{font-size:16px}
 footer .series .st2 small{color:#9fc3d0;font-size:14px;line-height:1.45}
 footer .series .here{display:inline-block;align-self:flex-start;margin-top:6px;padding:1px 9px;border-radius:999px;background:var(--pink);color:#fff;font:600 12px Inter,sans-serif}
-@media(max-width:1100px){footer .series ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1240px){footer .series ol{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:860px){footer .series ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){footer .series ol{grid-template-columns:minmax(0,1fr)}}
 
 </style>
@@ -679,6 +679,7 @@ footer .series .here{display:inline-block;align-self:flex-start;margin-top:6px;p
 <li><a href="https://aneeshkp.github.io/kv-caching-offloading-explainer/"><span class="sn">2</span><span class="st2"><b>KV cache offloading</b><small>How KV cache lives beyond GPU memory, and how the router finds it</small></span></a></li>
 <li><a href="https://aneeshkp.github.io/llm-d-batch-gateway-explainer/"><span class="sn">3</span><span class="st2"><b>Batch Gateway</b><small>How huge batch jobs share GPUs with chat traffic</small></span></a></li>
 <li><a href="https://aneeshkp.github.io/llm-d-scheduling-explainer/"><span class="sn">4</span><span class="st2"><b>Router setup</b><small>Pick the scheduling, profile and flow control combination for your workload</small></span></a></li>
+<li><a href="https://aneeshkp.github.io/Transport-LLM-explainer-/"><span class="sn">5</span><span class="st2"><b>Postgres, Redis and S3</b><small>How batch and async store jobs, queues and results</small></span></a></li>
 </ol>
 </div>
 <div><b>llm-d Router, explained</b><br><span style="color:#9fc3d0">Researched against llm-d/llm-d-router v1.1.0, llm-d/llm-d guides and opendatahub-io/kserve, December 2026. Animations are illustrations; numbers in YAML are from the projects.</span></div>
